@@ -1,0 +1,44 @@
+# Local development
+.codex/
+.idea/
+.vscode/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.log
+
+# Competition data and original materials
+private/
+data/
+backups/
+exports/
+originals/
+*.xls
+*.xlsx
+*.xlsm
+*.csv
+*.pdf
+*.zip
+*.db
+*.db-*
+*.sqlite*
+*.sqlite3*
+*session*.json
+*.jsonl
+
+# Dependencies and generated output
+node_modules/
+coverage/
+dist/
+dist-electron/
+out/
+release/
+*.exe
+*.msi
+__pycache__/
+.venv/
+Thumbs.db
+.DS_Store
