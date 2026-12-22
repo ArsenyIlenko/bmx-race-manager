@@ -1,0 +1,185 @@
+import { _electron as electron } from 'playwright-core'
+import { resolve } from 'node:path'
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import Excel from 'exceljs'
+mkdirSync('out', { recursive: true })
+const folder = mkdtempSync(resolve('out/smoke-'))
+const packed = process.argv.includes('--packed')
+const start = async () =>
+  electron.launch({
+    executablePath: resolve(
+      packed ? 'release/win-unpacked/BMX Race Manager.exe' : 'node_modules/electron/dist/electron.exe',
+    ),
+    args: [...(packed ? [] : ['.']), '--user-data-dir=' + folder],
+    timeout: 18000,
+  })
+let app = await start()
+try {
+  const errors = []
+  const setup = async () => {
+    const page = await app.firstWindow({ timeout: 15000 })
+    page.setDefaultTimeout(5500)
+    page.on('pageerror', (err) => {
+      errors.push(err)
+      console.error(err)
+    })
+    await page.waitForLoadState('domcontentloaded')
+    assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), folder)
+    return page
+  }
+  let page = await setup()
+  const shot = async (name) => page.screenshot({ path: 'out/' + name + '.png' })
+  const click = async (name) => page.getByRole('button', { name, exact: true }).click()
+  const resize = async (w, h) => {
+    await app.evaluate(
+      ({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows()[0]
+        win.unmaximize()
+        win.setContentSize(w, h)
+      },
+      [w, h],
+    )
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [w, h])
+  }
+  await page.getByText('Запустить демо').waitFor()
+  await resize(1366, 768)
+  await shot('home')
+  await click('Запустить демо')
+  await page.locator('.racer input').first().waitFor()
+  for (const [w, h] of [
+    [1366, 768],
+    [1536, 864],
+    [1920, 1080],
+    [1366, 650],
+  ]) {
+    await resize(w, h)
+    await shot('race' + w + 'x' + h)
+    const fits = await page.evaluate(
+      () =>
+        document.querySelectorAll('.racer').length === 8 &&
+        document.querySelector('.controls').getBoundingClientRect().bottom <= innerHeight + 1 &&
+        document.querySelector('.racer:last-child').getBoundingClientRect().bottom <=
+          document.querySelector('.races').getBoundingClientRect().bottom + 1,
+    )
+    assert.ok(fits, 'Высота строк ' + w + 'x' + h)
+  }
+  await resize(1366, 768)
+  await page.keyboard.type('11')
+  await page.getByRole('alert').getByText(/уже у/).waitFor()
+  await page.keyboard.type('2345678')
+  await page.keyboard.press('Control+Enter')
+  await page.getByText('Заезд 02', { exact: true }).waitFor()
+  await click('По номерам')
+  const bib = await page.locator('.number').first().innerText()
+  await page.getByLabel('Финишный номер').fill(bib)
+  await page.keyboard.press('Enter')
+  await click('Нажатием')
+  for (let i = 1; i < 8; i++) await page.locator('.racer').nth(i).click()
+  await page.keyboard.press('Control+Enter')
+  await page.getByText('Заезд 03', { exact: true }).waitFor()
+  await click('Сетка')
+  await page.getByPlaceholder('Путь по ФИО или номеру').fill('007')
+  assert.equal(await page.locator('.route').count(), 1)
+  await shot('bracket')
+  await page.getByTitle('Тёмная тема').click()
+  await click('Заезды')
+  await shot('dark')
+  await page.locator('.racer input').first().fill('4')
+  // Проверяем аварийный выход только дочернего процесса с изолированной базой.
+  const child = app.process()
+  const stopped = new Promise((resolve) => child.once('exit', resolve))
+  // На Windows Playwright запускает оболочку. Завершаем сам тестовый Electron.
+  const testPid = await app.evaluate(({ app }) => ({ pid: process.pid, dir: app.getPath('userData') }))
+  assert.equal(testPid.dir, folder)
+  process.kill(testPid.pid, 'SIGKILL')
+  await stopped
+  // Даём дочерним процессам Chromium освободить профиль Windows.
+  await new Promise((resolve) => setTimeout(resolve, 2200))
+  app = await start()
+  page = await setup()
+  await click('Продолжить')
+  assert.equal(await page.locator('.racer input').first().inputValue(), '4')
+  await page.getByTitle('На главную').click()
+  await click('Новое соревнование')
+  for (const [label, value] of [
+    ['Название', 'Тест'],
+    ['Организатор', 'Тест'],
+    ['Категория', 'Группа'],
+    ['Место проведения', 'Трек'],
+    ['Количество участников', '2'],
+  ])
+    await page.getByLabel(label, { exact: true }).fill(value)
+  await click('Перейти к регистрации')
+  await page.getByLabel('ФИО', { exact: true }).fill('Пример Тест')
+  await page.getByLabel('Номер', { exact: true }).fill('01')
+  await click('Добавить')
+  await page.getByTitle('Редактировать').click()
+  await page.getByLabel('Номер', { exact: true }).fill('02')
+  await click('Сохранить')
+  await page.getByText('02', { exact: true }).waitFor()
+  page.once('dialog', (d) => d.accept())
+  await page.getByTitle('Удалить').click()
+  await shot('registration')
+  const book = new Excel.Workbook()
+  book.addWorksheet('Участники').addRows([
+    ['ФИО', 'номер', 'место'],
+    ['Тест первый', '007', 1],
+    ['Тест второй', '15А', 2],
+  ])
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'demo.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await book.xlsx.writeBuffer()),
+  })
+  await page.getByText('Добавить участников (2)').waitFor()
+  await shot('import')
+  await click('Добавить участников (2)')
+  page.on('dialog', (d) => d.accept())
+  await click('Сформировать сетку')
+  await page.locator('.racer input').first().focus()
+  await page.keyboard.type('21')
+  await page.keyboard.press('Control+Enter')
+  await page.getByText('Экспорт в Excel').waitFor()
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showSaveDialog = async (_win, opts) => ({
+      filePath: folder + '/test.' + opts.filters[0].extensions[0],
+    })
+    dialog.showOpenDialog = async () => ({ filePaths: [folder + '/test.bmx'] })
+  }, folder)
+  await click('Экспорт в Excel')
+  await page.getByText('Протокол сохранён.').waitFor()
+  const report = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
+  assert.equal(report.worksheets[0].getCell('B5').value, '15А')
+  await click('Копия')
+  await page.getByText('Резервная копия сохранена.').waitFor()
+  await page.getByTitle('На главную').click()
+  await click('Открыть копию')
+  await page.getByText('Тест (копия)', { exact: true }).waitFor()
+  await page.getByTitle('На главную').click()
+  await click('Запустить демо')
+  for (let i = 0; i < 32; i++) {
+    await page.locator('.racer input').first().focus()
+    await page.keyboard.type(i % 2 ? '87654321' : '12345678')
+    await page.keyboard.press('Control+Enter')
+  }
+  await page.getByText('64 / 64', { exact: true }).waitFor()
+  await shot('results')
+  await click('Экспорт в Excel')
+  await page.getByText('Протокол сохранён.').waitFor()
+  const full = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
+  assert.equal(full.worksheets[0].rowCount, 68)
+  await click('Сетка')
+  await page.getByPlaceholder('Путь по ФИО или номеру').fill('007')
+  assert.equal(await page.locator('.route').count(), 4)
+  await shot('path')
+  await page.locator('.node').first().dblclick()
+  await click('Исправить')
+  await page.locator('.racer input').first().waitFor()
+  await click('Итоги')
+  assert.ok(await page.getByText('Экспорт в Excel').isDisabled())
+  assert.deepEqual(errors, [])
+  console.log('Electron smoke OK', packed ? 'packaged' : 'development')
+} finally {
+  await app.close()
+}

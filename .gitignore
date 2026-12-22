@@ -26,6 +26,9 @@ originals/
 *.db-*
 *.sqlite*
 *.sqlite3*
+*.bmx
+*.bmx.*.tmp
+*.xlsx.*.tmp
 *session*.json
 *.jsonl
 
