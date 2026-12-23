@@ -1,3 +1,4 @@
+import { motoGrid, dropped } from './moto'
 import { check, unique, validateRiders, type Heat, type Race, type Rider } from './model'
 import { advances, codes, split, startCount } from './rules'
 
@@ -52,6 +53,12 @@ function validate(r: Race) {
 // Строим составы заново из подтверждённых мест. В базе нет копий зависимой сетки.
 export function grid(r: Race): Heat[] {
   validate(r)
+  check(r.version === undefined || r.version === 2, 'Неизвестная версия правил.')
+  if (r.version === 2) {
+    const heats = motoGrid(r)
+    if (r.exitOrder) dropped(r, heats)
+    return heats
+  }
   const all: Heat[] = []
   function add(
     stage: number,
@@ -153,21 +160,26 @@ export function enter(r: Race, id: string, rider: string, place: number | null) 
     h.riders.some((x) => x.id === rider),
     'Нет такого участника.',
   )
+  check(!h.exits?.[rider], 'Сначала снимите статус.')
   const places = { ...h.places }
   if (place === null) delete places[rider]
   else places[rider] = place
-  const updated = { ...r, results: { ...r.results, [id]: { places, confirmed: false } } }
+  const updated = { ...r, results: { ...r.results, [id]: { places, exits: h.exits, confirmed: false } } }
   grid(updated)
   return updated
 }
-export function confirmHeat(r: Race, id: string) {
+export function confirmHeat(r: Race, id: string, tieOrder?: string[]) {
   const h = grid(r).find((h) => h.id === id)
   check(h?.allowed && !h.confirmed, 'Заезд закрыт или уже подтверждён.')
-  const updated = { ...r, results: { ...r.results, [id]: { places: h.places, confirmed: true } } }
+  const updated = {
+    ...r,
+    results: { ...r.results, [id]: { places: h.places, exits: h.exits, tieOrder, confirmed: true } },
+  }
   grid(updated)
   return updated
 }
 export function reopen(r: Race, id: string, approved = false) {
+  check(!r.version, 'Подтверждённое решение изменять нельзя.')
   check(r.results[id]?.confirmed, 'Заезд ещё не подтверждён.')
   const results = { ...r.results, [id]: { ...r.results[id], confirmed: false } }
   for (const h of affected(r, id)) {
@@ -177,12 +189,14 @@ export function reopen(r: Race, id: string, approved = false) {
   return { ...r, results }
 }
 export const status = (h: Heat) =>
-  h.confirmed
-    ? 'Завершён'
-    : !h.ready
-      ? 'Ждёт состав'
-      : !h.allowed
-        ? 'Состав готов'
-        : Object.keys(h.places).length
-          ? 'Ввод мест'
-          : 'К старту'
+  h.skipped
+    ? 'Нет участников'
+    : h.confirmed
+      ? 'Завершён'
+      : !h.ready
+        ? 'Ждёт состав'
+        : !h.allowed
+          ? 'Состав готов'
+          : Object.keys(h.places).length
+            ? 'Ввод мест'
+            : 'К старту'

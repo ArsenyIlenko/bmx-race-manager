@@ -26,13 +26,15 @@ export function workbook(r: Race) {
       rider.bib,
       rider.name,
       ...stages.map((_, i) => {
-        const h = history.find((x) => x.stage === i)
-        return h ? h.heat + ' · ' + h.place : ''
+        return history
+          .filter((x) => x.stage === i)
+          .map((x) => x.heat + ' · ' + x.place)
+          .join(' / ')
       }),
     ])
   }
   sh.getColumn(2).numFmt = '@'
-  ;[12, 20, 38, 21, 23, 21, 17].forEach((width, i) => (sh.getColumn(i + 1).width = width))
+  ;[12, 20, 38, 42, 23, 21, 17].forEach((width, i) => (sh.getColumn(i + 1).width = width))
   sh.autoFilter = 'A4:G' + sh.rowCount
   sh.eachRow((row, i) => {
     row.height = i === 1 ? 32 : 23

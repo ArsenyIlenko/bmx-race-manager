@@ -1,3 +1,5 @@
+import { standings } from '../src/core/report'
+import type { Rider } from '../src/core/model'
 import { DatabaseSync } from 'node:sqlite'
 import { grid } from '../src/core/engine'
 import { change, summary, type Action } from '../src/core/commands'
@@ -64,17 +66,64 @@ export class Store {
       throw e
     }
   }
+  // Источник справочника — актуальные версии гонок без демонстрационных данных.
+  directory(id: string) {
+    const current = this.load(id).race
+    const entries = new Map<string, Rider>()
+    for (const s of this.list()
+      .filter((x) => x.id !== id && x.date <= current.date)
+      .sort((a, b) => b.date.localeCompare(a.date))) {
+      const race = this.load(s.id).race
+      if (race.demo || race.riders.some((x) => x.id.startsWith('demo-'))) continue
+      const same = race.category.trim().toLowerCase() === current.category.trim().toLowerCase()
+      const rows = same && s.started && s.done === s.total ? standings(race) : []
+      const ranks = new Map(rows.length === race.size ? rows.map((x) => [x.rider.id, x.place]) : [])
+      for (const x of race.riders) {
+        const key = x.name.trim().toLowerCase() + '|' + x.bib.toUpperCase()
+        const previous = ranks.get(x.id)
+        const found = entries.get(key)
+        if (!found) entries.set(key, { ...x, rating: previous ?? null, previous })
+        else if (!found.previous && previous) {
+          found.previous = previous
+          found.rating = previous
+        }
+      }
+    }
+    return [...entries.values()]
+  }
   create(race: Race) {
+    if (race.version === 2) {
+      const peers = this.list().filter((x) => x.eventId === race.eventId)
+      check(peers.length < 3, 'В соревновании уже три категории.')
+      check(
+        !peers.some((x) => x.category.trim().toLowerCase() === race.category.trim().toLowerCase()),
+        'Такая категория уже есть.',
+      )
+    }
     return this.commit(race.id, 0, () => [race, 'Создание соревнования'])
   }
   change(id: string, revision: number, a: Action) {
-    return this.commit(id, revision, () => change(this.load(id).race, a))
+    return this.commit(id, revision, () => {
+      const current = this.load(id).race
+      const [next, label] = change(current, a)
+      return [next, (current.judge ? current.judge + ' · ' : '') + label]
+    })
   }
   restore(id: string, revision: number, target: number) {
-    return this.commit(id, revision, () => [
-      this.load(id, target).race,
-      'Восстановлена версия ' + target,
-    ])
+    return this.commit(id, revision, () => {
+      const current = this.load(id).race
+      const previous = this.load(id, target).race
+      if (current.version) {
+        check(
+          !current.exitOrder &&
+            Object.entries(current.results).every(
+              ([key, v]) => !v.confirmed || JSON.stringify(previous.results[key]) === JSON.stringify(v),
+            ),
+          'Подтверждённые результаты защищены от отмены.',
+        )
+      }
+      return [previous, (current.judge ? current.judge + ' · ' : '') + 'Восстановлена версия ' + target]
+    })
   }
   close() {
     this.db.close()

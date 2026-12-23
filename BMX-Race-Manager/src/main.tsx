@@ -23,7 +23,9 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { demo, blank } from './core/demo'
+import { newDemo as demo, newRace as blank } from './core/demo'
+import { Categories, Documents } from './ui/Tools'
+import { provisional } from './core/rules'
 import { grid } from './core/engine'
 import type { Snapshot, Race } from './core/model'
 import type { Action } from './core/commands'
@@ -78,8 +80,12 @@ function App() {
     setFailed(false)
     const list = grid(s.race)
     const next =
-      list.find((h) => h.allowed && !h.confirmed && Object.keys(h.places).length) ??
-      list.find((h) => h.allowed && !h.confirmed)
+      list.find(
+        (h) =>
+          h.allowed &&
+          !h.confirmed &&
+          (Object.keys(h.places).length || Object.keys(h.exits ?? {}).length),
+      ) ?? list.find((h) => h.allowed && !h.confirmed)
     setCurrent(next?.id ?? '')
     go(!s.race.started ? 'Участники' : !next && list.some((h) => h.stage === 3) ? 'Итоги' : 'Заезды')
   }
@@ -129,7 +135,16 @@ function App() {
     if (prev) restore(prev.revision)
     else notify('Вы уже на первой версии.')
   }
-  const controls: Controls = { race: r!, heats, heat, go, select, save, notify, undo }
+  const controls: Controls = {
+    race: r!,
+    heats,
+    heat,
+    go,
+    select,
+    save,
+    notify,
+    undo,
+  }
   const inRace = tabs.some(([p]) => p === page)
   const list = page === 'Архив' || page === 'Соревнования' ? api.list() : []
   const latest = list[0]
@@ -222,9 +237,23 @@ function App() {
           </button>
           <ChevronRight />
           <strong title={r.name + ' · ' + r.venue + ' · ' + r.organizer}>{r.name}</strong>
-          <span>{r.category}</span>
+          {r.version ? (
+            <Categories race={r} load={load} create={create} />
+          ) : (
+            <span>{r.category} · 0.1</span>
+          )}
           <span>{dateText(r.date)}</span>
-          {r.size < 64 && <b className="warn">Экспериментальный формат • {r.size}</b>}
+          {(r.version ? provisional(r.size) : r.size < 64) && (
+            <b className="warn">Предварительно · {r.size}</b>
+          )}
+          <Documents
+            key={r.id}
+            race={r}
+            heats={heats}
+            heat={heat}
+            revision={snap!.revision}
+            notify={notify}
+          />
           <div className="spacer" />
           <span className={'inline ' + (failed ? 'warn' : 'ok')}>
             {failed ? (
@@ -241,7 +270,7 @@ function App() {
           </span>
         </section>
       )}
-      <main key={page} className={inRace ? 'workspace' : 'home'}>
+      <main key={page + (inRace ? r?.id : '')} className={inRace ? 'workspace' : 'home'}>
         {(page === 'Соревнования' || page === 'Архив') && (
           <>
             {page !== 'Архив' && (
@@ -350,8 +379,9 @@ function App() {
               <hr />
               <h2>Правила</h2>
               <p>
-                Пары и допуск следующего этапа задаются при создании гонки. Для 9–63 участников доступны
-                только стартовые заезды.
+                Для новых гонок действуют три мото в 1/8 финала, допуск по готовности пары и финалы от
+                последних мест к первым. Подтверждённые места защищены. Соревнования версии 0.1
+                открываются по прежним правилам.
               </p>
             </article>
           </section>
@@ -418,6 +448,7 @@ function Create({ create, back }: { create: (r: Race) => void; back: () => void 
               ['date', 'Дата'],
               ['venue', 'Место проведения'],
               ['organizer', 'Организатор'],
+              ['judge', 'Судья'],
               ['category', 'Категория'],
               ['size', 'Количество участников'],
             ] as const
@@ -428,11 +459,14 @@ function Create({ create, back }: { create: (r: Race) => void; back: () => void 
                 required
                 maxLength={150}
                 type={field === 'date' ? 'date' : field === 'size' ? 'number' : 'text'}
-                min={field === 'size' ? 1 : undefined}
+                min={field === 'size' ? 8 : undefined}
                 max={field === 'size' ? 64 : undefined}
                 value={r[field] || ''}
                 onChange={(e) =>
-                  set({ ...r, [field]: field === 'size' ? +e.target.value : e.target.value })
+                  set({
+                    ...r,
+                    [field]: field === 'size' ? +e.target.value : e.target.value,
+                  })
                 }
               />
             </label>
@@ -444,46 +478,20 @@ function Create({ create, back }: { create: (r: Race) => void; back: () => void 
             </select>
           </label>
         </div>
-        {r.size !== 64 ? (
-          <p className="warn">
-            Экспериментальный режим.{' '}
-            {r.size > 8 ? 'Только стартовые заезды без продвижения.' : 'Один финал.'}
+        <p>
+          От 8 до 64 гонщиков в каждой категории. Другие категории можно добавить после создания
+          соревнования.
+        </p>
+        {r.size >= 33 && (
+          <p>
+            В каждой группе 1/8 финала пройдут три мото с суммированием мест. При равенстве очков порядок
+            определит судья.
           </p>
-        ) : (
-          <details>
-            <summary>Предварительные правила перехода</summary>
-            <p>Пары стартовых заездов. Схема 1 + 5 требует подтверждения.</p>
-            <div className="row">
-              {r.rules.pairs.map((pair, i) => (
-                <div className="pair" key={i}>
-                  {pair.map((v, j) => (
-                    <select
-                      aria-label={'Пара ' + (i + 1) + ', заезд ' + (j + 1)}
-                      key={j}
-                      value={v}
-                      onChange={(e) => {
-                        const rules = structuredClone(r.rules)
-                        rules.pairs[i][j] = +e.target.value
-                        set({ ...r, rules })
-                      }}
-                    >
-                      {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                        <option key={n}>{n}</option>
-                      ))}
-                    </select>
-                  ))}
-                </div>
-              ))}
-            </div>
-            <label className="inline">
-              <input
-                type="checkbox"
-                checked={r.rules.early}
-                onChange={(e) => set({ ...r, rules: { ...r.rules, early: e.target.checked } })}
-              />
-              Разрешать старт сразу после готовности пары
-            </label>
-          </details>
+        )}
+        {provisional(r.size) && (
+          <p className="warn">
+            Схема неполной нижней сетки предварительная. Проверьте её перед стартом.
+          </p>
         )}
         <hr />
         <div className="row">

@@ -1,6 +1,6 @@
 import type ExcelJS from 'exceljs'
 import { check, validateRiders, type Rider } from '../core/model'
-export type Sheet = { name: string; rows: string[][] }
+export type Sheet = { green?: boolean; name: string; rows: string[][] }
 export type Mapping = { header: number; name: number; bib: number; rating: number }
 function display(cell: ExcelJS.Cell) {
   let v = cell.value
@@ -33,11 +33,35 @@ export async function readSheets(bytes: ArrayBuffer): Promise<Sheet[]> {
       'Лист слишком большой. Скопируйте список в отдельную книгу.',
     )
     const cols = sh.columnCount
+    // Для листа с посевом ссылки B/C указывают на строку списка категории.
+    // Рейтинг берём из A этой строки, а не из итогового места H.
+    const green = sh.properties.tabColor?.argb?.toUpperCase() === 'FF92D050'
+    const linked = green && sh.getCell('A2').text.trim().toLowerCase() === 'заезд'
+    const rows = Array.from({ length: sh.rowCount }, (_, i) =>
+      Array.from({ length: cols }, (_, j) => display(sh.getCell(i + 1, j + 1))),
+    )
+    if (linked)
+      rows.forEach((row, i) => {
+        let rating = ''
+        // Читаем только прямые ссылки внутри книги. Пустая ячейка-источник
+        // может иметь закэшированное значение 0 в протоколе.
+        for (const col of [2, 3]) {
+          const ref = sh.getCell(i + 1, col).formula?.match(/^'?([^'!]+)'?!\$?([A-Z]{1,3})\$?(\d+)$/i)
+          if (!ref) continue
+          const source = book.getWorksheet(ref[1])
+          if (!source || +ref[3] === 0 || +ref[3] > source.rowCount) {
+            row[col - 1] = '#ОШИБКА'
+            continue
+          }
+          row[col - 1] = display(source.getCell(ref[2] + ref[3]))
+          if (col === 2) rating = display(source.getCell(+ref[3], 1))
+        }
+        row.push(i === 1 ? 'Рейтинг' : rating)
+      })
     return {
       name: sh.name,
-      rows: Array.from({ length: sh.rowCount }, (_, i) =>
-        Array.from({ length: cols }, (_, j) => display(sh.getCell(i + 1, j + 1))),
-      ),
+      green,
+      rows,
     }
   })
 }
@@ -45,7 +69,10 @@ export function guess(rows: string[][]): Mapping {
   for (const [header, cols] of rows.slice(0, 30).entries()) {
     const name = cols.findIndex((x) => /^(фио?|участник|спортсмен|фамилия)(\s|$)/i.test(x))
     const bib = cols.findIndex((x) => /номер|^№$|^bib$/i.test(x))
-    const rating = cols.findIndex((x) => /место|рейтинг|ранг|позиц|результат/i.test(x))
+    const heat = cols.some((x) => /^заезд$/i.test(x))
+    const rating = heat
+      ? cols.findIndex((x) => /^рейтинг$/i.test(x))
+      : cols.findIndex((x) => /место|рейтинг|ранг|позиц|результат/i.test(x))
     if (name >= 0 && bib >= 0) return { header: header + 1, name, bib, rating }
   }
   return { header: 1, name: -1, bib: -1, rating: -1 }

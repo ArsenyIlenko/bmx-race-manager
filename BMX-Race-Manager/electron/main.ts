@@ -1,3 +1,4 @@
+import { documentData, documentExcel, documentHtml } from './documents'
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -44,7 +45,15 @@ else
           'Запрос отклонён.',
         )
       }
-      for (const channel of ['list', 'load', 'create', 'change', 'log', 'restore'] as const) {
+      for (const channel of [
+        'list',
+        'directory',
+        'load',
+        'create',
+        'change',
+        'log',
+        'restore',
+      ] as const) {
         ipcMain.on(channel, (e, ...args) => {
           try {
             trusted(e)
@@ -57,7 +66,12 @@ else
       async function save(ext: string, bytes: Uint8Array) {
         const { filePath } = await dialog.showSaveDialog(win, {
           defaultPath: 'BMX-' + Date.now() + '.' + ext,
-          filters: [{ name: ext === 'xlsx' ? 'Итоги Excel' : 'Копия гонки', extensions: [ext] }],
+          filters: [
+            {
+              name: ext === 'xlsx' ? 'Excel' : ext === 'pdf' ? 'PDF' : 'Копия гонки',
+              extensions: [ext],
+            },
+          ],
         })
         if (!filePath) return false
         check(filePath.toLowerCase().endsWith('.' + ext), 'Неверное расширение файла.')
@@ -68,7 +82,12 @@ else
       }
       ipcMain.handle('backup', (e, id) => {
         trusted(e)
-        return save('bmx', Buffer.from(JSON.stringify({ version: 1, race: store.load(id).race })))
+        return save(
+          'bmx',
+          Buffer.from(
+            JSON.stringify({ version: store.load(id).race.version ?? 1, race: store.load(id).race }),
+          ),
+        )
       })
       ipcMain.handle('recover', async (e) => {
         trusted(e)
@@ -80,12 +99,54 @@ else
         const path = filePaths[0]
         check((await stat(path)).size < 1000000, 'Слишком большой файл.')
         const copy = JSON.parse(await readFile(path, 'utf8'))
-        check(copy.version === 1 && copy.race, 'Неизвестный формат копии.')
+        check(copy.race && copy.version === (copy.race.version ?? 1), 'Неизвестный формат копии.')
         return store.create({
           ...copy.race,
           id: randomUUID(),
+          eventId: copy.version === 2 ? randomUUID() : undefined,
           name: copy.race.name.slice(0, 136) + ' (копия)',
         })
+      })
+      ipcMain.handle('document', async (e, id, revision, kind, format, heat) => {
+        trusted(e)
+        const s = store.load(id)
+        check(s.revision === revision, 'Откройте актуальную версию.')
+        const doc = documentData(s.race, kind, heat)
+        if (format === 'xlsx')
+          return save('xlsx', Buffer.from(await documentExcel(doc).xlsx.writeBuffer()))
+        check(format === 'pdf' || format === 'print', 'Выберите формат.')
+        const preview = new BrowserWindow({
+          show: false,
+          parent: win,
+          webPreferences: {
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            javascript: false,
+          },
+        })
+        try {
+          await preview.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(documentHtml(doc)))
+          if (format === 'pdf') {
+            const data = await preview.webContents.printToPDF({
+              pageSize: 'A4',
+              printBackground: true,
+              preferCSSPageSize: true,
+            })
+            return await save('pdf', data)
+          }
+          return await new Promise<boolean>((resolve, reject) =>
+            preview.webContents.print({ silent: false, printBackground: true }, (ok, error) =>
+              ok
+                ? resolve(true)
+                : error?.toLowerCase().includes('cancel')
+                  ? resolve(false)
+                  : reject(new Error(error)),
+            ),
+          )
+        } finally {
+          preview.destroy()
+        }
       })
       ipcMain.handle('excel', async (e, id, revision) => {
         trusted(e)

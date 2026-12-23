@@ -1,4 +1,6 @@
+export type Exit = 'DNS' | 'DNF' | 'DSQ'
 export interface Rider {
+  previous?: number
   id: string
   name: string
   bib: string
@@ -9,10 +11,18 @@ export interface Rules {
   early: boolean
 }
 export interface Result {
+  exits?: Record<string, Exit>
+  tieOrder?: string[]
   places: Record<string, number>
   confirmed: boolean
 }
 export interface Race {
+  version?: 2
+  eventId?: string
+  judge?: string
+  demo?: boolean
+  groups?: string[][]
+  exitOrder?: string[]
   id: string
   name: string
   date: string
@@ -27,6 +37,11 @@ export interface Race {
   results: Record<string, Result>
 }
 export interface Heat extends Result {
+  moto?: number
+  skipped?: boolean
+  points?: Record<string, number>
+  ranking?: Rider[]
+  tied?: boolean
   id: string
   stage: number
   index: number
@@ -38,6 +53,7 @@ export interface Heat extends Result {
 }
 export type Snapshot = { race: Race; revision: number }
 export type Summary = Pick<Race, 'id' | 'name' | 'date' | 'category' | 'size' | 'started'> & {
+  eventId?: string
   count: number
   done: number
   total: number
@@ -51,7 +67,11 @@ export function validateRiders(riders: Rider[], limit: number) {
   check(riders.length <= limit, 'В списке больше участников, чем указано при создании.')
   check(unique(riders.map((r) => r.id)), 'Повтор внутреннего кода участника.')
   const seen = new Set<string>()
-  for (const { id, name, bib, rating } of riders) {
+  for (const { id, name, bib, rating, previous } of riders) {
+    check(
+      previous === undefined || (Number.isSafeInteger(previous) && previous > 0),
+      'Проверьте место в прошлой гонке.',
+    )
     check(
       typeof id === 'string' && /^[\w-]{1,64}$/.test(id) && !(id in Object.prototype),
       'Недопустимый код участника.',

@@ -1,7 +1,35 @@
+import { dropped, finished, orderByHeat } from './moto'
+import { unique } from './model'
+import { provisional } from './rules'
 import { grid, ordered } from './engine'
 import { check, type Race } from './model'
 export function standings(r: Race) {
   const heats = grid(r)
+  if (r.version === 2) {
+    if (!heats.length) return []
+    const tail = dropped(r, heats)
+    const closed = heats.every(finished)
+    const finals = heats
+      .filter((h) => h.stage === 3 && h.confirmed)
+      .sort((a, b) => a.range[0] - b.range[0])
+    if (!closed && tail.list.length) return []
+    const ranked = finals.flatMap((h) =>
+      orderByHeat(h).map((rider, i) => ({ rider, place: h.range[0] + i })),
+    )
+    if (closed && !tail.pending) ranked.push(...tail.list.map((rider) => ({ rider, place: 0 })))
+    if (closed && !tail.pending)
+      check(
+        unique(ranked.map((x) => x.rider.id)) && ranked.length === r.size,
+        'Ошибка итоговой классификации.',
+      )
+    return ranked.map(({ rider, place }, i) => ({
+      rider,
+      place: closed ? i + 1 : place,
+      history: heats
+        .filter((h) => h.confirmed && (h.places[rider.id] || h.exits?.[rider.id]))
+        .map((h) => ({ heat: h.id, stage: h.stage, place: h.exits?.[rider.id] ?? h.places[rider.id] })),
+    }))
+  }
   return heats
     .filter((h) => h.stage === 3 && h.confirmed)
     .flatMap((h) =>
@@ -23,7 +51,7 @@ export function protocol(r: Race) {
     category: r.category,
     venue: r.venue,
     organizer: r.organizer,
-    experimental: r.size !== 64,
+    experimental: r.version ? provisional(r.size) : r.size !== 64,
     rows,
   }
 }

@@ -1,6 +1,6 @@
 import { _electron as electron } from 'playwright-core'
 import { resolve } from 'node:path'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import Excel from 'exceljs'
 mkdirSync('out', { recursive: true })
@@ -9,7 +9,9 @@ const packed = process.argv.includes('--packed')
 const start = async () =>
   electron.launch({
     executablePath: resolve(
-      packed ? 'release/win-unpacked/BMX Race Manager.exe' : 'node_modules/electron/dist/electron.exe',
+      packed
+        ? 'release/0.2.0/win-unpacked/BMX Race Manager.exe'
+        : 'node_modules/electron/dist/electron.exe',
     ),
     args: [...(packed ? [] : ['.']), '--user-data-dir=' + folder],
     timeout: 18000,
@@ -19,7 +21,7 @@ try {
   const errors = []
   const setup = async () => {
     const page = await app.firstWindow({ timeout: 15000 })
-    page.setDefaultTimeout(5500)
+    page.setDefaultTimeout(12000)
     page.on('pageerror', (err) => {
       errors.push(err)
       console.error(err)
@@ -65,8 +67,15 @@ try {
     assert.ok(fits, 'Высота строк ' + w + 'x' + h)
   }
   await resize(1366, 768)
-  await page.keyboard.type('11')
+  // После смены размера окна явно выбираем поле, затем проверяем автоматический переход.
+  const places = page.locator('.racer input')
+  await places.first().focus()
+  await page.keyboard.type('1')
+  assert.equal(await places.first().inputValue(), '1')
+  assert.equal(await places.nth(1).evaluate((el) => el === document.activeElement), true)
+  await page.keyboard.type('1')
   await page.getByRole('alert').getByText(/уже у/).waitFor()
+  assert.equal(await places.nth(1).inputValue(), '')
   await page.keyboard.type('2345678')
   await page.keyboard.press('Control+Enter')
   await page.getByText('Заезд 02', { exact: true }).waitFor()
@@ -80,7 +89,7 @@ try {
   await page.getByText('Заезд 03', { exact: true }).waitFor()
   await click('Сетка')
   await page.getByPlaceholder('Путь по ФИО или номеру').fill('007')
-  assert.equal(await page.locator('.route').count(), 1)
+  assert.equal(await page.locator('.route').count(), 2)
   await shot('bracket')
   await page.getByTitle('Тёмная тема').click()
   await click('Заезды')
@@ -90,7 +99,10 @@ try {
   const child = app.process()
   const stopped = new Promise((resolve) => child.once('exit', resolve))
   // На Windows Playwright запускает оболочку. Завершаем сам тестовый Electron.
-  const testPid = await app.evaluate(({ app }) => ({ pid: process.pid, dir: app.getPath('userData') }))
+  const testPid = await app.evaluate(({ app }) => ({
+    pid: process.pid,
+    dir: app.getPath('userData'),
+  }))
   assert.equal(testPid.dir, folder)
   process.kill(testPid.pid, 'SIGKILL')
   await stopped
@@ -107,7 +119,7 @@ try {
     ['Организатор', 'Тест'],
     ['Категория', 'Группа'],
     ['Место проведения', 'Трек'],
-    ['Количество участников', '2'],
+    ['Количество участников', '8'],
   ])
     await page.getByLabel(label, { exact: true }).fill(value)
   await click('Перейти к регистрации')
@@ -122,23 +134,35 @@ try {
   await page.getByTitle('Удалить').click()
   await shot('registration')
   const book = new Excel.Workbook()
-  book.addWorksheet('Участники').addRows([
-    ['ФИО', 'номер', 'место'],
-    ['Тест первый', '007', 1],
-    ['Тест второй', '15А', 2],
-  ])
+  book
+    .addWorksheet('Участники')
+    .addRows([
+      ['ФИО', 'номер', 'место'],
+      ['Тест первый', '007', 1],
+      ['Тест второй', '15А', 2],
+      ...Array.from({ length: 6 }, (_, i) => ['Спортсмен ' + i, String(200 + i), i + 3]),
+    ])
   await page.locator('input[type=file]').setInputFiles({
     name: 'demo.xlsx',
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: Buffer.from(await book.xlsx.writeBuffer()),
   })
-  await page.getByText('Добавить участников (2)').waitFor()
+  await page.getByText('Добавить участников (8)').waitFor()
   await shot('import')
-  await click('Добавить участников (2)')
+  await click('Добавить участников (8)')
   page.on('dialog', (d) => d.accept())
   await click('Сформировать сетку')
   await page.locator('.racer input').first().focus()
-  await page.keyboard.type('21')
+  await page.keyboard.type('1')
+  await page.locator('.racer input').first().fill('2')
+  await page.getByLabel('Причина исправления').fill('Сверка с судьёй')
+  await click('Применить исправление')
+  await page.locator('.racer input').nth(1).focus()
+  await page.keyboard.type('1345678')
+  await click('Протоколы')
+  await page.keyboard.press('Control+Enter')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.racer input').count(), 8)
   await page.keyboard.press('Control+Enter')
   await page.getByText('Экспорт в Excel').waitFor()
   await app.evaluate(({ dialog }, folder) => {
@@ -151,6 +175,8 @@ try {
   await page.getByText('Протокол сохранён.').waitFor()
   const report = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
   assert.equal(report.worksheets[0].getCell('B5').value, '15А')
+  await click('Журнал')
+  await page.getByText(/было 1 · Сверка с судьёй/).waitFor()
   await click('Копия')
   await page.getByText('Резервная копия сохранена.').waitFor()
   await page.getByTitle('На главную').click()
@@ -158,26 +184,72 @@ try {
   await page.getByText('Тест (копия)', { exact: true }).waitFor()
   await page.getByTitle('На главную').click()
   await click('Запустить демо')
-  for (let i = 0; i < 32; i++) {
+  async function pdf(kind) {
+    await click('Протоколы')
+    await page.locator('dialog[open] select').first().selectOption(kind)
+    await click('PDF')
+    await page.getByText('Документ сохранён.').waitFor()
+    assert.equal(
+      readFileSync(folder + '/test.pdf')
+        .subarray(0, 5)
+        .toString(),
+      '%PDF-',
+    )
+    await import('node:fs').then((fs) => fs.copyFileSync(folder + '/test.pdf', 'out/' + kind + '.pdf'))
+  }
+  await pdf('start')
+  for (let i = 0; i < 48; i++) {
     await page.locator('.racer input').first().focus()
     await page.keyboard.type(i % 2 ? '87654321' : '12345678')
     await page.keyboard.press('Control+Enter')
   }
   await page.getByText('64 / 64', { exact: true }).waitFor()
   await shot('results')
+  await pdf('final')
   await click('Экспорт в Excel')
   await page.getByText('Протокол сохранён.').waitFor()
   const full = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
   assert.equal(full.worksheets[0].rowCount, 68)
   await click('Сетка')
   await page.getByPlaceholder('Путь по ФИО или номеру').fill('007')
-  assert.equal(await page.locator('.route').count(), 4)
+  assert.equal(await page.locator('.route').count(), 6)
   await shot('path')
   await page.locator('.node').first().dblclick()
-  await click('Исправить')
-  await page.locator('.racer input').first().waitFor()
-  await click('Итоги')
-  assert.ok(await page.getByText('Экспорт в Excel').isDisabled())
+  assert.equal(await page.getByText('Исправить', { exact: true }).count(), 0)
+  await click('Журнал')
+  await click('Отменить действие')
+  await page.getByText(/защищены от отмены/).waitFor()
+  for (const name of ['Вторая', 'Третья']) {
+    await click('Категория')
+    await page.getByLabel('Название категории').fill(name)
+    await click('Добавить категорию')
+    await page.getByText('Добавить', { exact: true }).waitFor()
+  }
+  assert.equal(await page.getByLabel('Текущая категория').locator('option').count(), 3)
+  await page.getByLabel('Текущая категория').selectOption({ label: 'Открытая · 48/48' })
+  await page.getByText('64 / 64', { exact: true }).waitFor()
+  await page.getByTitle('На главную').click()
+  await click('Запустить демо')
+  const round = page.getByLabel('Этап', { exact: true })
+  for (const [i, places] of ['12345678', '12345678', '31245678'].entries()) {
+    await round.selectOption({ label: 'Мото ' + (i + 1) })
+    await page.locator('.racer input').first().focus()
+    await page.keyboard.type(places)
+    if (i < 2) await page.keyboard.press('Control+Enter')
+  }
+  await click('Уточнить порядок')
+  await page.getByPlaceholder('Основание решения').fill('Контрольный пример')
+  await shot('tie')
+  await click('Подтвердить порядок и результат')
+  await round.selectOption({ label: 'Мото 1' })
+  await page.locator('.queueItem').nth(1).click()
+  await page.locator('.racer select').last().selectOption('DNF')
+  await page.locator('.racer input').first().focus()
+  await page.keyboard.type('1234567')
+  await page.keyboard.press('Control+Enter')
+  await round.selectOption({ label: 'Мото 2' })
+  await page.locator('.queueItem').nth(1).click()
+  assert.equal(await page.locator('.racer').count(), 7)
   assert.deepEqual(errors, [])
   console.log('Electron smoke OK', packed ? 'packaged' : 'development')
 } finally {

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { ArrowRight, FileDown, Minus, Plus, Search } from 'lucide-react'
 import { standings } from '../core/report'
 import { status } from '../core/engine'
-import { stages } from '../core/rules'
+import { stages, round } from '../core/rules'
+import { Tail } from './Tools'
 import { State } from './Console'
 import type { Controls } from './types'
 export function Bracket({ race, heat, heats, select }: Controls) {
@@ -18,7 +19,7 @@ export function Bracket({ race, heat, heats, select }: Controls) {
       ? race.riders.filter((x) => (x.name + ' ' + x.bib).toLowerCase().includes(search))
       : []
   const route = heats.filter((x) => x.riders.some((y) => found.includes(y)))
-  const columns = [...new Set(heats.map((x) => x.stage))]
+  const columns = [...new Set(heats.map(round))]
   return (
     <div className="bracket">
       <div className="row section">
@@ -62,14 +63,15 @@ export function Bracket({ race, heat, heats, select }: Controls) {
           >
             {columns.map((s, i) => (
               <h3 key={s} style={{ left: i * 256 }}>
-                {stages[s]}
+                {s}
               </h3>
             ))}
             <svg width="100%" height="100%">
               {heats.flatMap((h) =>
                 h.sources.map((id) => {
                   const p = heats.find((x) => x.id === id)!
-                  const x = h.stage * 256,
+                  const x = columns.indexOf(round(h)) * 256,
+                    left = columns.indexOf(round(p)) * 256 + 192,
                     y = h.index * 94 + 80,
                     source = p.index * 94 + 80
                   const hot =
@@ -79,7 +81,7 @@ export function Bracket({ race, heat, heats, select }: Controls) {
                   return (
                     <path
                       key={h.id + id}
-                      d={`M${x - 64} ${source} C${x - 25} ${source} ${x - 40} ${y} ${x} ${y}`}
+                      d={`M${left} ${source} C${left + 39} ${source} ${x - 40} ${y} ${x} ${y}`}
                       fill="none"
                       stroke={
                         hot ? 'var(--ok)' : h === focus || p === focus ? 'var(--text)' : 'var(--edge)'
@@ -96,7 +98,7 @@ export function Bracket({ race, heat, heats, select }: Controls) {
                 className={
                   'node ' + (route.includes(h) ? 'route ' : '') + (focus === h ? 'selected' : '')
                 }
-                style={{ left: columns.indexOf(h.stage) * 256, top: h.index * 94 + 42 }}
+                style={{ left: columns.indexOf(round(h)) * 256, top: h.index * 94 + 42 }}
                 onClick={() => choose(h.id)}
                 onDoubleClick={() => select(h.id)}
               >
@@ -107,7 +109,7 @@ export function Bracket({ race, heat, heats, select }: Controls) {
                   <State h={h} />
                 </div>
                 <small>
-                  {h.sources.length ? h.sources.join(' + ') + ' · ' : ''}
+                  {h.sources.length && h.sources.length <= 2 ? h.sources.join(' + ') + ' · ' : ''}
                   {status(h)}
                 </small>
               </button>
@@ -131,10 +133,13 @@ export function Bracket({ race, heat, heats, select }: Controls) {
                   <b>{x.bib}</b>
                   <span>{x.name}</span>
                   <div className="spacer" />
-                  <strong>{focus.places[x.id] ?? '–'}</strong>
+                  <strong>
+                    {focus.exits?.[x.id] ?? focus.places[x.id] ?? '–'}
+                    {focus.moto ? ' / Σ ' + focus.points?.[x.id] : ''}
+                  </strong>
                 </div>
               ))}
-              <p>Справа указано место в заезде.</p>
+              <p>{focus.moto ? 'Место и сумма очков за мото.' : 'Справа указано место в заезде.'}</p>
             </>
           ) : (
             <p>Ожидаются {focus.sources.join(' и ')}.</p>
@@ -148,7 +153,14 @@ export function Bracket({ race, heat, heats, select }: Controls) {
     </div>
   )
 }
-export function Results({ race, select, heats, notify, revision }: Controls & { revision: number }) {
+export function Results({
+  race,
+  select,
+  heats,
+  notify,
+  revision,
+  save,
+}: Controls & { revision: number }) {
   const rows = standings(race)
   const ready = rows.length === race.size
   async function download() {
@@ -173,6 +185,7 @@ export function Results({ race, select, heats, notify, revision }: Controls & { 
           Экспорт в Excel
         </button>
       </div>
+      {race.version && <Tail race={race} heats={heats} save={save} />}
       {!ready && (
         <p>
           {heats.some((h) => h.stage === 3)
@@ -187,7 +200,7 @@ export function Results({ race, select, heats, notify, revision }: Controls & { 
               <th>Место</th>
               <th>Номер</th>
               <th>ФИО</th>
-              {stages.map((s) => (
+              {[...new Set(heats.map(round))].map((s) => (
                 <th key={s}>{s}</th>
               ))}
             </tr>
@@ -200,13 +213,13 @@ export function Results({ race, select, heats, notify, revision }: Controls & { 
                 </td>
                 <td>{rider.bib}</td>
                 <td>{rider.name}</td>
-                {stages.map((s, i) => {
-                  const h = history.find((x) => x.stage === i)
+                {[...new Set(heats.map(round))].map((s) => {
+                  const h = history.find((x) => round(heats.find((y) => y.id === x.heat)!) === s)
                   return (
                     <td key={s}>
                       {h ? (
                         <button className="bare" onClick={() => select(h.heat)}>
-                          {h.heat} · {h.place} место
+                          {h.heat} · {h.place}
                         </button>
                       ) : (
                         '—'

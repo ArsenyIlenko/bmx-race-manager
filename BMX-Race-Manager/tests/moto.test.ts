@@ -1,0 +1,157 @@
+import { it, expect } from 'vitest'
+import { newDemo } from '../src/core/demo'
+import { grid, enter, confirmHeat, reopen } from '../src/core/engine'
+import { change } from '../src/core/commands'
+import { dropped, finished, finishers, lineups } from '../src/core/moto'
+import { protocol, standings } from '../src/core/report'
+import type { Race } from '../src/core/model'
+function category(size = 64) {
+  const r = newDemo()
+  return { ...r, size, riders: r.riders.slice(0, size) }
+}
+function run(r: Race, seed = 1, random = false) {
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  for (let i = 0; i < 48; i++) {
+    const h = grid(r).find((h) => h.allowed && !h.confirmed)
+    if (!h) break
+    const list = finishers(h)
+    if (random)
+      for (let k = list.length - 1; k > 0; k--) {
+        const p = Math.floor(next() * (k + 1))
+        ;[list[k], list[p]] = [list[p], list[k]]
+      }
+    r.results[h.id] = {
+      confirmed: false,
+      exits: h.exits,
+      places: Object.fromEntries(list.map((x, j) => [x.id, j + 1])),
+    }
+    const ready = grid(r).find((x) => x.id === h.id)!
+    r = confirmHeat(r, h.id, ready.tied ? ready.ranking!.map((x) => x.id) : undefined)
+  }
+  expect(grid(r).every(finished)).toBe(true)
+  return r
+}
+it('Полная сетка 0.2.0, сто воспроизводимых гонок', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const r = run(category(), seed, true)
+    const heats = grid(r)
+    expect(heats).toHaveLength(48)
+    expect(heats.slice(40).map((x) => x.range[0])).toEqual([57, 49, 41, 33, 25, 17, 9, 1])
+    expect(heats[24].sources).toEqual(['М3.1', 'М3.5'])
+    expect(heats[32].sources).toEqual(['Ч5', 'Ч7'])
+    for (const h of heats.slice(24)) {
+      const sources = h.sources.map((id) => heats.find((x) => x.id === id)!)
+      const lower = h.range[0] > sources[0].range[0]
+      const expected = sources.map((p) =>
+        [...p.riders].sort((a, b) =>
+          p.points
+            ? p.points[a.id] - p.points[b.id] ||
+              (p.tieOrder?.indexOf(a.id) ?? 0) - (p.tieOrder?.indexOf(b.id) ?? 0)
+            : p.places[a.id] - p.places[b.id],
+        ),
+      )
+      expect(h.riders.map((x) => x.id)).toEqual(
+        (lower ? [4, 5, 6, 7] : [0, 1, 2, 3]).flatMap((i) => expected.map((list) => list[i].id)),
+      )
+    }
+    const rows = protocol(r).rows
+    expect(rows.every((x) => x.history.length === 6)).toBe(true)
+    expect(rows.map((x) => x.place)).toEqual(Array.from({ length: 64 }, (_, i) => i + 1))
+  }
+}, 90000)
+it('Все размеры 8–64 без потерь, включая отдельный финал для пятерых', () => {
+  for (let n = 8; n <= 64; n++) {
+    const r = run(category(n))
+    const rows = protocol(r).rows
+    expect(new Set(rows.map((x) => x.rider.id)).size).toBe(n)
+    if (n === 37) {
+      const h = grid(r).find((h) => h.stage === 3 && h.range[0] === 33)!
+      expect(h.range).toEqual([33, 37])
+      expect(h.riders.map((x) => x.rating)).toEqual([33, 34, 35, 36, 37])
+    }
+  }
+  expect(() => grid(category(7))).toThrow()
+})
+it('Три суммы, равенство и допуск по паре', () => {
+  let r = category()
+  for (const n of [1, 5])
+    for (let m = 1; m <= 3; m++) {
+      const id = 'М' + m + '.' + n
+      const h = grid(r).find((x) => x.id === id)!
+      h.riders.forEach(
+        (x, j) =>
+          (r = enter(r, id, x.id, (m === 3 ? [3, 1, 2, 4, 5, 6, 7, 8] : [1, 2, 3, 4, 5, 6, 7, 8])[j])),
+      )
+      const ready = grid(r).find((x) => x.id === id)!
+      if (m === 3) {
+        expect(ready.points![h.riders[0].id]).toEqual(5)
+        expect(() => confirmHeat(r, id)).toThrow()
+        const ids = ready.ranking!.map((x) => x.id)
+        expect(() => confirmHeat(r, id, [...ids].reverse())).toThrow()
+        ;[ids[0], ids[1]] = [ids[1], ids[0]]
+        r = confirmHeat(r, id, ids)
+      } else r = confirmHeat(r, id)
+    }
+  const q = grid(r).find((x) => x.id === 'Ч1')!
+  expect(q.allowed).toBe(true)
+  expect(q.riders.slice(0, 4).map((x) => x.rating)).toEqual([9, 13, 1, 5])
+  expect(() => reopen(r, 'М1.1', true)).toThrow()
+})
+it('Дозаявка и обмен местами без повторов и смены числа групп', () => {
+  const full = category(32)
+  const rider = full.riders[31]
+  const base = category(31)
+  const r = change(base, { type: 'late', group: 3, rider })[0]
+  expect(lineups(r)[3][7]).toEqual(rider)
+  expect(() => change(full, { type: 'late', group: 2, rider })).toThrow()
+  const swapped = change(r, {
+    type: 'swap',
+    a: 'demo-0',
+    b: 'demo-1',
+    reason: 'Посев',
+  })[0]
+  expect(lineups(swapped)[1][0].rating).toBe(1)
+  expect(() => grid({ ...r, groups: [['demo-0'], ['demo-0'], [], []] })).toThrow()
+})
+it('Травма, невыход, дисквалификация, рейтинг и отсутствие замены', () => {
+  let r = category()
+  for (const [i, value] of (['DNS', 'DNF', 'DNF', 'DSQ'] as const).entries()) {
+    r = change(r, {
+      type: 'exit',
+      heat: 'М1.1',
+      rider: 'demo-' + 8 * i,
+      value,
+      reason: 'Решение',
+    })[0]
+  }
+  r = run(r)
+  const heats = grid(r)
+  expect(heats.find((h) => h.id === 'М2.1')!.riders.length).toBe(4)
+  const tail = dropped(r, heats)
+  expect(tail.pending).toBe(true)
+  expect(() => protocol(r)).toThrow()
+  r = change(r, {
+    type: 'tail',
+    order: tail.list.map((x) => x.id),
+    reason: 'Решение',
+  })[0]
+  expect(
+    standings(r)
+      .slice(-4)
+      .map((x) => x.rider.rating),
+  ).toEqual([9, 17, 1, 25])
+  expect(protocol(r).rows).toHaveLength(64)
+})
+it('Изменение места в черновике требует основания', () => {
+  const race = enter(category(), 'М1.1', 'demo-0', 1)
+  const edit = {
+    type: 'enter',
+    heat: 'М1.1',
+    rider: 'demo-0',
+    place: null,
+  } as const
+  expect(() => change(race, edit)).toThrow('причину')
+  const [fixed, label] = change(race, { ...edit, reason: 'Проверка' })
+  expect(label).toContain('было 1 · Проверка')
+  expect(fixed.results['М1.1'].places).toEqual({})
+})

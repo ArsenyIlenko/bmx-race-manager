@@ -832,3 +832,89 @@ kbd {
     }
   }
 }
+.crumb select,
+.crumb button {
+  font-size: 14px;
+  min-height: 31px;
+  height: 31px;
+  padding: 3px 9px;
+}
+.crumb select {
+  max-width: 235px;
+}
+.crumb strong {
+  max-width: 24vw;
+}
+.v2 .lane {
+  grid-template-columns: 9% 15% 1fr 12% 15% 13%;
+}
+.racer select {
+  font-size: 14px;
+  min-height: 30px;
+  padding: 4px 6px;
+  max-width: 100%;
+  font-weight: 700;
+}
+.racer select:disabled {
+  opacity: 1;
+  border: 0;
+  background: transparent;
+}
+.racer select:has(option:not(:first-child):checked) {
+  color: var(--warn);
+}
+dialog {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 25px;
+  width: min(560px, 85vw);
+  box-shadow: 0 12px 45px #06142730;
+}
+dialog::backdrop {
+  background: #07152190;
+}
+dialog form,
+.dialogBody {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+}
+dialog p {
+  margin: 0;
+  line-height: 1.55;
+}
+.choices {
+  max-height: 42vh;
+  overflow: auto;
+}
+.choices .row {
+  padding: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.choices input {
+  min-height: 18px;
+  width: 18px;
+}
+.crumb dialog button {
+  height: auto;
+  min-height: 40px;
+}
+@media (max-width: 1220px) {
+  .crumb {
+    gap: 7px;
+  }
+  .crumb strong {
+    max-width: 16vw;
+  }
+  .section {
+    flex-wrap: wrap;
+  }
+  .v2 .lane {
+    grid-template-columns: 9% 14% 1fr 12% 16% 12%;
+  }
+  .racer select {
+    font-size: 13px;
+  }
+}

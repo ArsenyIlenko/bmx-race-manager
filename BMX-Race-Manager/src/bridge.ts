@@ -1,7 +1,18 @@
+import type { Rider } from './core/model'
+export type DocumentKind = 'list' | 'start' | 'heat' | 'final'
+export type Output = 'pdf' | 'xlsx' | 'print'
 import type { Race, Snapshot, Entry, Summary } from './core/model'
 import type { Action } from './core/commands'
 export interface Bridge {
   list: () => Summary[]
+  directory: (id: string) => Rider[]
+  document: (
+    id: string,
+    revision: number,
+    kind: DocumentKind,
+    format: Output,
+    heat?: string,
+  ) => Promise<boolean>
   load: (id: string) => Snapshot
   create: (race: Race) => Snapshot
   change: (id: string, revision: number, a: Action) => Snapshot

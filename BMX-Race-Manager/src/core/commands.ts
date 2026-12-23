@@ -1,14 +1,87 @@
+import { lineups, finished } from './moto'
+import type { Exit } from './model'
 import { check, type Race, type Rider } from './model'
 import { confirmHeat, enter, grid, reopen } from './engine'
 export type Action =
   | { type: 'list'; riders: Rider[] }
   | { type: 'size'; size: number }
   | { type: 'start' }
-  | { type: 'enter'; heat: string; rider: string; place: number | null }
-  | { type: 'confirm'; heat: string }
+  | {
+      type: 'enter'
+      heat: string
+      rider: string
+      place: number | null
+      reason?: string
+    }
+  | { type: 'confirm'; heat: string; tieOrder?: string[]; reason?: string }
+  | {
+      type: 'exit'
+      heat: string
+      rider: string
+      value: Exit | null
+      reason: string
+    }
+  | { type: 'swap'; a: string; b: string; reason: string }
+  | { type: 'late'; group: number; rider: Rider }
+  | { type: 'tail'; order: string[]; reason: string }
   | { type: 'reopen'; heat: string; approved: boolean }
 export function change(r: Race, a: Action): [Race, string] {
   switch (a.type) {
+    case 'late':
+    case 'swap': {
+      check(
+        r.version === 2 && r.started && !Object.keys(r.results).length,
+        'Посев меняется только до ввода результатов.',
+      )
+      const groups = lineups(r).map((g) => g.map((x) => x.id))
+      if (a.type === 'late') {
+        check(groups[a.group]?.length < 8, 'В заезде нет свободных мест.')
+        groups[a.group].push(a.rider.id)
+        return [
+          { ...r, size: r.size + 1, riders: [...r.riders, a.rider], groups },
+          'Дозаявка № ' + a.rider.bib + ' в группу ' + (a.group + 1),
+        ]
+      }
+      check(
+        a.a !== a.b && groups.flat().includes(a.a) && groups.flat().includes(a.b) && a.reason.trim(),
+        'Укажите двух гонщиков и причину.',
+      )
+      return [
+        {
+          ...r,
+          groups: groups.map((g) => g.map((id) => (id === a.a ? a.b : id === a.b ? a.a : id))),
+        },
+        'Обмен местами № ' +
+          [a.a, a.b].map((id) => r.riders.find((x) => x.id === id)!.bib).join(' и № ') +
+          ' · ' +
+          a.reason,
+      ]
+    }
+    case 'exit': {
+      const h = grid(r).find((h) => h.id === a.heat)
+      const x = h?.riders.find((x) => x.id === a.rider)
+      check(
+        r.version === 2 && h?.allowed && !h.confirmed && x && a.reason.trim(),
+        'Проверьте участника и основание решения.',
+      )
+      check(!h.places[x.id], 'Сначала очистите место у этого спортсмена.')
+      const exits = { ...h.exits }
+      if (a.value) exits[x.id] = a.value
+      else delete exits[x.id]
+      return [
+        {
+          ...r,
+          results: {
+            ...r.results,
+            [h.id]: { confirmed: false, places: h.places, exits },
+          },
+        },
+        h.id + ' · № ' + x.bib + ' · ' + (a.value ?? 'снят статус') + ' · ' + a.reason,
+      ]
+    }
+    case 'tail':
+      check(r.version === 2 && !r.exitOrder && a.reason.trim(), 'Требуется основание решения.')
+      return [{ ...r, exitOrder: a.order }, 'Порядок выбывших · ' + a.reason]
     case 'list':
       check(!r.started, 'Список закрыт.')
       return [{ ...r, riders: a.riders }, 'Список участников · ' + a.riders.length]
@@ -19,14 +92,26 @@ export function change(r: Race, a: Action): [Race, string] {
       check(!r.started, 'Гонка уже началась.')
       return [{ ...r, started: true }, 'Сформирована сетка']
     case 'enter': {
+      const old = r.results[a.heat]?.places[a.rider]
+      const correcting = r.version === 2 && old !== undefined && old !== a.place
+      if (correcting) check(a.reason?.trim(), 'Укажите причину исправления места.')
       const bib = r.riders.find((x) => x.id === a.rider)?.bib
       return [
         enter(r, a.heat, a.rider, a.place),
-        a.heat + ' · № ' + bib + ' · ' + (a.place === null ? 'место снято' : 'место ' + a.place),
+        a.heat +
+          ' · № ' +
+          bib +
+          ' · ' +
+          (a.place === null ? 'место снято' : 'место ' + a.place) +
+          (correcting ? ' · было ' + old + ' · ' + a.reason!.trim() : ''),
       ]
     }
     case 'confirm':
-      return [confirmHeat(r, a.heat), a.heat + ' · подтверждение']
+      if (a.tieOrder) check(a.reason?.trim(), 'Укажите основание решения.')
+      return [
+        confirmHeat(r, a.heat, a.tieOrder),
+        a.heat + (a.tieOrder ? ' · равные очки · ' + a.reason : ' · подтверждение'),
+      ]
     case 'reopen':
       return [reopen(r, a.heat, a.approved), a.heat + ' · исправление']
     default:
@@ -37,6 +122,7 @@ export function summary(r: Race) {
   const heats = grid(r)
   return {
     id: r.id,
+    eventId: r.eventId,
     name: r.name,
     date: r.date,
     category: r.category,
@@ -44,6 +130,6 @@ export function summary(r: Race) {
     size: r.size,
     count: r.riders.length,
     total: heats.length,
-    done: heats.filter((h) => h.confirmed).length,
+    done: heats.filter(finished).length,
   }
 }

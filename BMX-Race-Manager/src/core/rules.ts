@@ -29,3 +29,5 @@ export const advances = (rules: Rules) => [
   },
   { groupSize: 2, pairs: [[1, 2]] },
 ]
+export const round = (h: import('./model').Heat) => (h.moto ? 'Мото ' + h.moto : stages[h.stage])
+export const provisional = (n: number) => ![8, 16, 32, 37, 64].includes(n)

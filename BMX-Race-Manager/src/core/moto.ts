@@ -1,0 +1,241 @@
+import { check, unique, type Heat, type Race, type Rider, type Exit } from './model'
+import { codes, standard, startCount, round } from './rules'
+
+export function compareSeed(a: Rider, b: Rider) {
+  return (
+    (a.rating ?? Infinity) - (b.rating ?? Infinity) ||
+    (a.previous ?? Infinity) - (b.previous ?? Infinity)
+  )
+}
+export function lineups(r: Race) {
+  const count = startCount(r.size)
+  const groups: Rider[][] = Array.from({ length: count }, () => [])
+  if (!r.groups) {
+    ;[...r.riders].sort(compareSeed).forEach((x, i) => groups[i % count].push(x))
+    return groups
+  }
+  const byId = new Map(r.riders.map((x) => [x.id, x]))
+  check(
+    Array.isArray(r.groups) &&
+      r.groups.length === count &&
+      r.groups.flat().length === r.size &&
+      unique(r.groups.flat()),
+    'Повтор или потеря гонщика в посеве.',
+  )
+  return r.groups.map((ids) => {
+    check(
+      Array.isArray(ids) && ids.length >= 1 && ids.length <= 8,
+      'В заезде должно быть от 1 до 8 человек.',
+    )
+    return ids.map((id) => {
+      const x = byId.get(id)
+      check(x, 'Неизвестный участник посева.')
+      return x
+    })
+  })
+}
+export const finished = (h: Heat) => h.confirmed || !!h.skipped
+export const finishers = (h: Heat) => h.riders.filter((x) => !h.exits?.[x.id])
+export function orderByHeat(h: Heat) {
+  return h.ranking ?? finishers(h).sort((a, b) => h.places[a.id] - h.places[b.id])
+}
+export function complete(h: Heat) {
+  const active = finishers(h)
+  return active.every((x) => h.places[x.id] >= 1 && h.places[x.id] <= active.length)
+}
+function validateResult(h: Heat, raw: Race['results'][string]) {
+  check(
+    h.allowed &&
+      raw &&
+      typeof raw.confirmed === 'boolean' &&
+      raw.places &&
+      typeof raw.places === 'object' &&
+      !Array.isArray(raw.places),
+    'Недопустимый результат ' + h.id,
+  )
+  check(!raw.exits || (typeof raw.exits === 'object' && !Array.isArray(raw.exits)), 'Ошибка статуса.')
+  const ids = [...Object.keys(h.places), ...Object.keys(h.exits ?? {})]
+  check(
+    unique(ids) && ids.every((id) => h.riders.some((x) => x.id === id)),
+    'Проверьте состав и статусы заезда.',
+  )
+  check(
+    Object.values(h.exits ?? {}).every((v) => ['DNS', 'DNF', 'DSQ'].includes(v)),
+    'Неизвестный статус.',
+  )
+  const places = Object.values(h.places)
+  check(
+    unique(places) && places.every((n) => Number.isInteger(n) && n >= 1 && n <= h.riders.length),
+    'Места должны быть разными и в пределах заезда.',
+  )
+  check(!h.confirmed || complete(h), 'Проставьте места финишировавшим подряд с первого.')
+  check(!raw.tieOrder || h.moto === 3, 'Некорректное решение по очкам.')
+}
+function score(h: Heat, previous?: Heat) {
+  h.points = Object.fromEntries(
+    h.riders.map((x) => [x.id, (previous?.points?.[x.id] ?? 0) + (h.places[x.id] ?? 0)]),
+  )
+  if (h.moto !== 3 || !complete(h)) return
+  const points = h.points
+  const active = finishers(h)
+  const manual = h.tieOrder
+  const sorted = active.sort(
+    (a, b) => points[a.id] - points[b.id] || (manual?.indexOf(a.id) ?? 0) - (manual?.indexOf(b.id) ?? 0),
+  )
+  h.tied = !unique(active.map((x) => points[x.id]))
+  if (manual)
+    check(
+      Array.isArray(manual) &&
+        manual.length === active.length &&
+        sorted.every((x, i) => manual[i] === x.id),
+      'Судья может менять порядок только при равных очках.',
+    )
+  check(!h.confirmed || !h.tied || manual, 'Укажите порядок при равенстве очков.')
+  h.ranking = sorted
+}
+
+type Node = { h: Heat; capacity: number }
+export function motoGrid(r: Race): Heat[] {
+  check(
+    r.size >= 8 &&
+      r.judge?.trim() &&
+      r.judge.length <= 100 &&
+      r.eventId &&
+      /^[\w-]{1,64}$/.test(r.eventId),
+    'Укажите судью и от 8 до 64 участников.',
+  )
+  check(
+    JSON.stringify(r.rules.pairs) === JSON.stringify(standard.pairs) && r.rules.early,
+    'В версии 0.2 действуют фиксированные пары и допуск по готовности.',
+  )
+  if (!r.started) {
+    check(!Object.keys(r.results).length && !r.groups && !r.exitOrder, 'Есть результаты до посева.')
+    return []
+  }
+  const groups = lineups(r)
+  const all: Heat[] = []
+  const counters = [0, 0, 0, 0]
+  function add(
+    stage: number,
+    range: [number, number],
+    capacity: number,
+    riders: Rider[],
+    parents: Node[] = [],
+    moto?: number,
+    group?: number,
+  ): Node {
+    const index = group ?? counters[stage]++
+    const id = moto ? 'М' + moto + '.' + (index + 1) : codes[stage] + (index + 1)
+    const raw = r.results[id]
+    const ready = parents.every((p) => finished(p.h))
+    const h: Heat = {
+      id,
+      stage,
+      index,
+      range,
+      moto,
+      sources: parents.map((p) => p.h.id),
+      riders: ready ? riders : [],
+      ready,
+      allowed: ready && !!riders.length,
+      skipped: ready && !riders.length,
+      places: raw?.places ?? {},
+      confirmed: raw?.confirmed ?? false,
+      exits: raw?.exits ?? {},
+      tieOrder: raw?.tieOrder,
+    }
+    check(riders.length <= capacity && capacity <= 8, 'Переполнение заезда ' + id)
+    if (id in r.results) validateResult(h, raw)
+    if (moto) score(h, parents[0]?.h)
+    all.push(h)
+    return { h, capacity }
+  }
+  // Каждый раунд мото зависит только от предыдущего старта той же группы.
+  const initial = 3 - Math.log2(groups.length)
+  let roots = groups.map((g, i) =>
+    add(initial, [1, r.size], g.length, g, [], initial === 0 ? 1 : undefined, i),
+  )
+  if (initial === 0)
+    for (const m of [2, 3]) {
+      roots = roots.map((p, i) => add(0, [1, r.size], p.capacity, finishers(p.h), [p], m, i))
+    }
+  function advance(nodes: Node[], first: number) {
+    if (nodes.length < 2) return
+    const half = nodes.length / 2
+    for (const low of [false, true]) {
+      const available = (p: Node) => (low ? Math.max(0, p.capacity - 4) : Math.min(4, p.capacity))
+      const width = nodes.reduce((n, p) => n + available(p), 0)
+      if (!width) continue
+      const band: [number, number] = [first, first + width - 1]
+      function combine(sources: Node[]) {
+        if (!sources.every((p) => finished(p.h))) return []
+        const lists = sources.map((p) => orderByHeat(p.h).slice(low ? 4 : 0, low ? 8 : 4))
+        return [0, 1, 2, 3].flatMap((i) => lists.flatMap((list) => (list[i] ? [list[i]] : [])))
+      }
+      // В частности, при 37 стартах все пятые идут в один финал.
+      if (width <= 8) add(3, band, width, combine(nodes), nodes)
+      else {
+        const pairs = nodes.slice(0, half).map((a, i) => [a, nodes[i + half]])
+        const children = pairs.map((pair) =>
+          add(nodes[0].h.stage + 1, band, available(pair[0]) + available(pair[1]), combine(pair), pair),
+        )
+        advance(children, first)
+      }
+      first += width
+    }
+  }
+  advance(roots, 1)
+  check(
+    Object.keys(r.results).every((id) => all.some((h) => h.id === id)),
+    'Неизвестный заезд.',
+  )
+  const seen = new Set<string>()
+  for (const h of all)
+    for (const x of h.riders) {
+      const key = round(h) + '/' + x.id
+      check(!seen.has(key), 'Спортсмен включён в раунд дважды.')
+      seen.add(key)
+    }
+  // Нумерация сетки сохраняется, в очереди нижняя ветка раньше верхней.
+  return all.sort(
+    (a, b) =>
+      a.stage - b.stage || (a.moto ?? 0) - (b.moto ?? 0) || b.range[0] - a.range[0] || a.index - b.index,
+  )
+}
+
+export function dropped(r: Race, heats: Heat[]) {
+  const codes = new Map<string, Exit>()
+  for (const h of heats)
+    if (h.confirmed) for (const [id, v] of Object.entries(h.exits ?? {})) codes.set(id, v)
+  const list = r.riders.filter((x) => codes.has(x.id))
+  const priority = { DNF: 0, DNS: 1, DSQ: 2 }
+  const compare = (a: Rider, b: Rider) => {
+    const x = codes.get(a.id)!,
+      y = codes.get(b.id)!
+    return x === y ? compareSeed(a, b) : priority[x] - priority[y]
+  }
+  list.sort(compare)
+  const mixed =
+    list.some((x) => codes.get(x.id) === 'DSQ') && list.some((x) => codes.get(x.id) !== 'DSQ')
+  const unresolved = mixed || list.some((x, i) => i > 0 && !compare(x, list[i - 1]))
+  if (r.exitOrder) {
+    const ids = r.exitOrder
+    check(
+      heats.every(finished) &&
+        Array.isArray(ids) &&
+        ids.length === list.length &&
+        unique(ids) &&
+        ids.every((id) => codes.has(id)),
+      'Неверный список выбывших.',
+    )
+    list.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
+    for (const [i, x] of list.entries())
+      for (const y of list.slice(i + 1)) {
+        const a = codes.get(x.id),
+          b = codes.get(y.id)
+        if (a === b || (a !== 'DSQ' && b !== 'DSQ'))
+          check(compare(x, y) <= 0, 'Сохраните порядок по рейтингу и DNF перед DNS.')
+      }
+  }
+  return { list, codes, pending: unresolved && !r.exitOrder }
+}

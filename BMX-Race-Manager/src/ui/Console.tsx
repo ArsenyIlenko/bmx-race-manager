@@ -14,9 +14,13 @@ import {
   Pencil,
   Undo2,
 } from 'lucide-react'
-import { dependents, status } from '../core/engine'
+import { grid, dependents, status } from '../core/engine'
 import type { Rider, Heat } from '../core/model'
-import { stages } from '../core/rules'
+import { round } from '../core/rules'
+import { finished, complete as validFinish, finishers } from '../core/moto'
+import { Resolution } from './Tools'
+import { confirmHeat } from '../core/engine'
+import type { Exit } from '../core/model'
 import { pad, type Controls } from './types'
 
 const modes = [
@@ -28,19 +32,27 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
   const [mode, setMode] = useState(0)
   const [bib, setBib] = useState('')
   const refs = useRef<(HTMLInputElement | null)[]>([])
+  const correction = useRef<HTMLDialogElement>(null)
+  const [pending, setPending] = useState<{
+    rider: Rider
+    place: number | null
+  }>()
   const field = useRef<HTMLInputElement>(null)
   const pos = heats.indexOf(h)
-  const same = heats.filter((x) => x.stage === h.stage)
-  const done = heats.filter((x) => x.confirmed).length
+  const same = heats.filter((x) => round(x) === round(h))
+  const rounds = Array.from(new Set(heats.map(round)))
+  const done = heats.filter(finished).length
   const busy = Object.values(h.places)
-  const available = h.riders.map((_, i) => i + 1).filter((n) => !busy.includes(n))
+  const available = finishers(h)
+    .map((_, i) => i + 1)
+    .filter((n) => !busy.includes(n))
   const writable = h.allowed && !h.confirmed
   const next =
     heats.slice(pos + 1).find((x) => x.allowed && !x.confirmed) ??
     heats.find((x) => x.allowed && !x.confirmed && x !== h)
-  const complete = writable && !available.length
+  const complete = writable && validFinish(h)
   function focusEmpty() {
-    if (mode === 0) refs.current[h.riders.findIndex((x) => !h.places[x.id])]?.focus()
+    if (mode === 0) refs.current[h.riders.findIndex((x) => !h.places[x.id] && !h.exits?.[x.id])]?.focus()
     if (mode === 1) field.current?.focus()
   }
   useEffect(() => {
@@ -57,22 +69,36 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
       notify('Введите место от 1 до ' + h.riders.length + '.', true)
       return false
     }
+    if (race.version && h.places[x.id] && h.places[x.id] !== place) {
+      setPending({ rider: x, place })
+      correction.current?.showModal()
+      return false
+    }
     return save({ type: 'enter', heat: h.id, rider: x.id, place })
   }
   function pick(x: Rider) {
+    if (h.exits?.[x.id] || !available.length) return false
     if (h.places[x.id]) {
       notify('Номер ' + x.bib + ' уже отмечен. Для снятия места откройте «По местам».', true)
       return false
     }
     return enter(x, available[0])
   }
-  function confirmResult() {
-    if (!complete || !save({ type: 'confirm', heat: h.id })) return
-    const remaining = heats.filter((x) => x !== h && !x.confirmed)
-    if (next) select(next.id)
-    else if (remaining.length) select(remaining[0].id)
-    else if (heats.some((x) => x.stage === 3)) go('Итоги')
-    else notify('Стартовый этап завершён. Дальнейшие правила для неполной сетки уточняются.')
+  function confirmResult(tieOrder?: string[], reason?: string) {
+    if (!complete) {
+      if (writable) notify('Заполните все места подряд с первого, без пропусков.', true)
+      return
+    }
+    if (h.tied && !tieOrder) {
+      notify('При равной сумме укажите порядок судейским решением.', true)
+      return
+    }
+    if (!save({ type: 'confirm', heat: h.id, tieOrder, reason })) return
+    const list = grid(confirmHeat(race, h.id, tieOrder))
+    const target = [...list.slice(pos + 1), ...list.slice(0, pos)].find((x) => x.allowed && !x.confirmed)
+    if (target) select(target.id)
+    else if (list.some((x) => x.stage === 3)) go('Итоги')
+    else notify('Стартовый этап завершён.')
   }
   function fix() {
     const deps = dependents(heats, h.id)
@@ -92,7 +118,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (e.repeat) return
+      if (e.repeat || document.querySelector('dialog[open]')) return
       if (e.ctrlKey && e.key === 'Enter') {
         e.preventDefault()
         confirmResult()
@@ -108,12 +134,53 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
   })
   const description =
     h.stage === 0
-      ? 'Стартовый этап'
+      ? h.moto
+        ? '1/8 финала · Мото ' + h.moto + ' из 3'
+        : 'Стартовый этап'
       : (h.stage === 3 ? 'Финал' : h.stage === 2 ? 'Полуфинал' : 'Четвертьфинал') +
         ' • места ' +
         h.range.join('–')
   return (
     <div className="console">
+      <dialog ref={correction} onClose={() => setPending(undefined)}>
+        {pending && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const reason = String(new FormData(e.currentTarget).get('reason') ?? '').trim()
+              if (!reason) return
+              if (
+                save({
+                  type: 'enter',
+                  heat: h.id,
+                  rider: pending.rider.id,
+                  place: pending.place,
+                  reason,
+                })
+              ) {
+                correction.current?.close()
+                refs.current[h.riders.indexOf(pending.rider)]?.focus()
+              }
+            }}
+          >
+            <h2>Исправление результата</h2>
+            <p>
+              № {pending.rider.bib} · {pending.rider.name} · место {h.places[pending.rider.id]} →{' '}
+              {pending.place ?? 'снять'}
+            </p>
+            <label>
+              Причина исправления
+              <input name="reason" required autoFocus maxLength={150} pattern=".*\S.*" />
+            </label>
+            <div className="row">
+              <button type="button" onClick={() => correction.current?.close()}>
+                Отмена
+              </button>
+              <button className="primary">Применить исправление</button>
+            </div>
+          </form>
+        )}
+      </dialog>
       <section className="live">
         <div className="heading row">
           <h1>Заезд {pad(h.index + 1)}</h1>
@@ -121,7 +188,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
             <h3>{description}</h3>
             <span className={h.confirmed ? 'ok' : 'muted'}>
               {status(h)}
-              {h.sources.length ? '  /  ' + h.sources.join(' + ') : ''}
+              {h.sources.length && h.sources.length <= 2 ? '  /  ' + h.sources.join(' + ') : ''}
             </span>
           </div>
           <div className="spacer" />
@@ -172,22 +239,25 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
             </form>
           ) : (
             <strong>
-              {busy.length} из {h.riders.length} мест
+              {busy.length + Object.keys(h.exits ?? {}).length} из {h.riders.length} результатов
             </strong>
           )}
         </div>
-        {h.ready ? (
-          <div className="races panel">
+        {h.skipped ? (
+          <div className="empty panel">Все места пусты. Заезд не проводится.</div>
+        ) : h.ready ? (
+          <div className={race.version ? 'races panel v2' : 'races panel'}>
             <div className="lane captions">
               <span title="Очерёдность выбора дорожки">Выбор</span>
               <span>Номер</span>
               <span>Спортсмен</span>
-              <span>Рейтинг</span>
-              <span>Место</span>
+              <span>{h.moto === 3 ? 'Очки / итог' : h.moto ? 'Σ очков' : 'Рейтинг'}</span>
+              {race.version && <span>Статус</span>}
+              <span>{h.moto ? 'Финиш' : 'Место'}</span>
             </div>
             {h.riders.map((x, i) => {
               const place = h.places[x.id]
-              const clickable = mode === 2 && writable
+              const clickable = mode === 2 && writable && !h.exits?.[x.id]
               return (
                 <div
                   key={x.id}
@@ -205,8 +275,59 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                   <span>{pad(i + 1)}</span>
                   <b className={'number ' + (x.bib.length > 6 ? 'long' : '')}>{x.bib}</b>
                   <strong title={x.name}>{x.name}</strong>
-                  <span>{x.rating ?? '—'}</span>
-                  {mode === 0 && writable ? (
+                  <span>
+                    {h.moto ? (h.points?.[x.id] ?? '—') : (x.rating ?? '—')}
+                    {h.moto === 3 && !h.exits?.[x.id] && h.ranking && (
+                      <b>{h.tied && !h.confirmed ? ' / ?' : ' / ' + (h.ranking.indexOf(x) + 1)}</b>
+                    )}
+                  </span>
+                  {race.version && (
+                    <select
+                      aria-label={'Статус № ' + x.bib}
+                      disabled={!writable}
+                      value={h.exits?.[x.id] ?? ''}
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const value = (e.target.value || null) as Exit | null
+                        if (place) {
+                          notify('Сначала очистите место у № ' + x.bib + '.', true)
+                          return
+                        }
+                        if (
+                          confirm(
+                            value
+                              ? '№ ' +
+                                  x.bib +
+                                  ' · ' +
+                                  value +
+                                  '. После подтверждения спортсмен завершит гонку. Продолжить?'
+                              : 'Снять статус?',
+                          )
+                        )
+                          save({
+                            type: 'exit',
+                            heat: h.id,
+                            rider: x.id,
+                            value,
+                            reason:
+                              value === 'DNF'
+                                ? 'Сход или травма'
+                                : value === 'DNS'
+                                  ? 'Невыход на старт'
+                                  : value === 'DSQ'
+                                    ? 'Дисквалификация'
+                                    : 'Исправление до подтверждения',
+                          })
+                      }}
+                    >
+                      <option value="">В гонке</option>
+                      <option>DNS</option>
+                      <option>DNF</option>
+                      <option>DSQ</option>
+                    </select>
+                  )}
+                  {mode === 0 && writable && !h.exits?.[x.id] ? (
                     <input
                       ref={(el) => {
                         refs.current[i] = el
@@ -236,7 +357,9 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                         }
                         if (enter(x, +v)) {
                           const order = h.riders.map((_, j) => (i + 1 + j) % h.riders.length)
-                          const j = order.find((k) => k !== i && !h.places[h.riders[k].id])
+                          const j = order.find(
+                            (k) => k !== i && !h.places[h.riders[k].id] && !h.exits?.[h.riders[k].id],
+                          )
                           if (j !== undefined) refs.current[j]?.focus()
                           else e.target.select()
                         } else e.target.select()
@@ -263,10 +386,12 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
           <div className="spacer" />
           {h.confirmed ? (
             <>
-              <button onClick={fix}>
-                <Pencil />
-                Исправить
-              </button>
+              {!race.version && (
+                <button onClick={fix}>
+                  <Pencil />
+                  Исправить
+                </button>
+              )}
               {next ? (
                 <button className="primary" onClick={() => select(next.id)}>
                   К заезду {next.id}
@@ -276,8 +401,21 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                 h.stage === 3 && <button onClick={() => go('Итоги')}>Итоги</button>
               )}
             </>
+          ) : h.tied && h.ranking ? (
+            <Resolution
+              key={h.id + JSON.stringify(h.places)}
+              list={h.ranking}
+              description="Очки совпали. Перемещайте гонщиков только внутри одинаковой суммы. Подтверждение закрывает заезд."
+              badge={(x) => h.points![x.id] + ' очк.'}
+              apply={confirmResult}
+            />
           ) : writable ? (
-            <button className="primary" disabled={!complete} onClick={confirmResult}>
+            <button
+              className="primary"
+              title={race.version ? 'После подтверждения результат закрывается для правок.' : ''}
+              disabled={!complete}
+              onClick={() => confirmResult()}
+            >
               <Check />
               Подтвердить результат <kbd>Ctrl ↵</kbd>
             </button>
@@ -304,17 +442,12 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
         </div>
         <select
           aria-label="Этап"
-          value={h.stage}
-          onChange={(e) => select(heats.find((x) => x.stage === +e.target.value)!.id)}
+          value={round(h)}
+          onChange={(e) => select(heats.find((x) => round(x) === e.target.value)!.id)}
         >
-          {stages.map(
-            (s, i) =>
-              heats.some((x) => x.stage === i) && (
-                <option key={i} value={i}>
-                  {s}
-                </option>
-              ),
-          )}
+          {rounds.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
         </select>
         <div className="queueList">
           {same.map((x) => (
@@ -325,7 +458,9 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
             >
               <b>{pad(x.index + 1)}</b>
               <span>
-                {x.stage === 0 ? 'Заезд ' + (x.index + 1) : 'Места ' + x.range.join('–')}
+                {x.stage === 0 || !x.sources.length
+                  ? 'Заезд ' + (x.index + 1)
+                  : 'Места ' + x.range.join('–')}
                 <small>{status(x)}</small>
               </span>
               <div className="spacer" />

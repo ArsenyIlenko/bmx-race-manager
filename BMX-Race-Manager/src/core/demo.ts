@@ -38,3 +38,19 @@ export function demo(): Race {
     riders: demoRiders(),
   }
 }
+export function newRace(): Race {
+  const base = blank()
+  return { ...base, version: 2, eventId: base.id, judge: 'Судья', rules: { ...base.rules, early: true } }
+}
+export function newDemo(): Race {
+  const base = newRace()
+  return {
+    ...demo(),
+    id: base.id,
+    version: 2,
+    eventId: base.id,
+    judge: 'Демо',
+    demo: true,
+    rules: base.rules,
+  }
+}

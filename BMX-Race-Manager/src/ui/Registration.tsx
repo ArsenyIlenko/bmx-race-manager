@@ -1,3 +1,5 @@
+import { Changes, Directory } from './Tools'
+import { provisional } from '../core/rules'
 import { useRef, useState } from 'react'
 import { ArrowRight, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import type { Controls } from './types'
@@ -6,6 +8,9 @@ import { guess, preview, readSheets, type Sheet } from '../io/import'
 const empty = (): Rider => ({ id: crypto.randomUUID(), name: '', bib: '', rating: null })
 
 export function Registration({ race: r, save, go, notify }: Controls) {
+  const [directory] = useState(() =>
+    r.version && !r.demo && !r.started ? window.bmx.directory(r.id) : [],
+  )
   const [edit, setEdit] = useState(empty)
   const [q, query] = useState('')
   const [sort, setSort] = useState<keyof Rider>('rating')
@@ -25,7 +30,17 @@ export function Registration({ race: r, save, go, notify }: Controls) {
     })
   const editing = r.riders.some((x) => x.id === edit.id)
   function update(riders: Rider[]) {
-    if (!save({ type: 'list', riders })) return false
+    const seeded = riders.map((x) => {
+      if (r.riders.some((y) => y.id === x.id)) return x
+      const found = directory.find(
+        (y) =>
+          y.bib.toUpperCase() === x.bib.toUpperCase() && y.name.toLowerCase() === x.name.toLowerCase(),
+      )
+      return found
+        ? { ...x, id: found.id, previous: found.previous, rating: x.rating ?? found.previous ?? null }
+        : x
+    })
+    if (!save({ type: 'list', riders: seeded })) return false
     setEdit(empty())
     query('')
     return true
@@ -80,12 +95,22 @@ export function Registration({ race: r, save, go, notify }: Controls) {
               Всего
               <select value={r.size} onChange={(e) => save({ type: 'size', size: +e.target.value })}>
                 {Array.from({ length: 64 }, (_, i) => (
-                  <option key={i} disabled={i + 1 < r.riders.length}>
+                  <option key={i} disabled={i + 1 < r.riders.length || (!!r.version && i < 7)}>
                     {i + 1}
                   </option>
                 ))}
               </select>
             </label>
+            {r.version && !r.demo && (
+              <Directory
+                list={directory.filter(
+                  (x) =>
+                    !r.riders.some((y) => x.id === y.id || x.bib.toUpperCase() === y.bib.toUpperCase()),
+                )}
+                room={r.size - r.riders.length}
+                add={(more) => update([...r.riders, ...more])}
+              />
+            )}
             <button disabled={busy || editing} onClick={() => file.current?.click()}>
               <FileSpreadsheet />
               {busy ? 'Чтение…' : 'Импорт Excel'}
@@ -95,7 +120,11 @@ export function Registration({ race: r, save, go, notify }: Controls) {
               disabled={editing || r.riders.length !== r.size}
               onClick={() => {
                 if (
-                  confirm('Сформировать сетку? Список участников будет закрыт для изменений.') &&
+                  confirm(
+                    r.version
+                      ? 'Сформировать сетку? Обмен и дозаявка в свободные места доступны до первого ввода.'
+                      : 'Сформировать сетку? Список участников будет закрыт для изменений.',
+                  ) &&
                   save({ type: 'start' })
                 )
                   go('Заезды')
@@ -106,10 +135,13 @@ export function Registration({ race: r, save, go, notify }: Controls) {
             </button>
           </>
         ) : (
-          <button onClick={() => go('Заезды')}>
-            Открыть заезды
-            <ArrowRight />
-          </button>
+          <>
+            {r.version && !Object.keys(r.results).length && <Changes race={r} save={save} />}
+            <button onClick={() => go('Заезды')}>
+              Открыть заезды
+              <ArrowRight />
+            </button>
+          </>
         )}
       </div>
       {!r.started && (
@@ -167,7 +199,12 @@ export function Registration({ race: r, save, go, notify }: Controls) {
           )}
         </form>
       )}
-      {r.size < 64 && (
+      {r.version && provisional(r.size) && (
+        <p className="warn">
+          Для этого состава нижняя сетка предварительная. Проверьте порядок до начала гонки.
+        </p>
+      )}
+      {!r.version && r.size < 64 && (
         <p className="warn">
           {r.size > 8
             ? 'Доступен только стартовый этап. Продвижение при неполном составе пока не согласовано.'
@@ -186,7 +223,7 @@ export function Registration({ race: r, save, go, notify }: Controls) {
         </label>
         <div className="spacer" />
         <span className="muted">
-          {r.started ? 'Регистрация закрыта' : 'Без рейтинга участник попадёт в конец списка посева.'}
+          {r.started ? 'Посев сформирован' : 'Без рейтинга участник попадёт в конец списка посева.'}
         </span>
       </div>
       <div className="panel">
@@ -276,10 +313,16 @@ function Importer({
   close: () => void
   add: (x: Rider[]) => void
 }) {
-  const initial = Math.max(
-    0,
-    sheets.findIndex((s) => guess(s.rows).name >= 0 && guess(s.rows).rating >= 0 && s.rows.length <= 70),
-  )
+  const green = sheets.findIndex((s) => s.green && guess(s.rows).name >= 0)
+  const initial =
+    green >= 0
+      ? green
+      : Math.max(
+          0,
+          sheets.findIndex(
+            (s) => guess(s.rows).name >= 0 && guess(s.rows).rating >= 0 && s.rows.length <= 70,
+          ),
+        )
   const [index, choose] = useState(initial)
   const sh = sheets[index]
   const [m, map] = useState(() => guess(sh.rows))
@@ -318,6 +361,7 @@ function Importer({
             >
               {sheets.map((s, i) => (
                 <option key={i} value={i}>
+                  {s.green ? 'Зелёный · ' : ''}
                   {s.name}
                 </option>
               ))}

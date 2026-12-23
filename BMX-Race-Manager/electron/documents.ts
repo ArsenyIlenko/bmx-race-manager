@@ -1,0 +1,175 @@
+import ExcelJS from 'exceljs'
+import type { DocumentKind } from '../src/bridge'
+import { check, type Race } from '../src/core/model'
+import { grid } from '../src/core/engine'
+import { round, provisional } from '../src/core/rules'
+import { protocol } from '../src/core/report'
+
+const titles = {
+  list: 'Список участников',
+  start: 'Стартовый протокол',
+  heat: 'Протокол заезда',
+  final: 'Итоговый протокол',
+}
+type Row = (string | number)[]
+type Doc = { title: string; meta: string; headers: string[]; rows: Row[]; kind: DocumentKind }
+export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
+  check(Object.hasOwn(titles, kind), 'Неизвестный документ.')
+  const heats = grid(r)
+  const meta = [
+    r.date.split('-').reverse().join('.'),
+    r.name,
+    r.category,
+    r.venue,
+    r.judge,
+    r.version && provisional(r.size) ? 'Предварительная схема' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const title = titles[kind]
+  if (kind === 'list') {
+    check(r.riders.length, 'Список пуст.')
+    return {
+      kind,
+      title,
+      meta,
+      headers: ['Рейтинг', 'ФИО', 'Номер'],
+      rows: r.riders.map((x) => [x.rating ?? '', x.name, x.bib]),
+    }
+  }
+  if (kind === 'final')
+    return {
+      kind,
+      title,
+      meta,
+      headers: ['Место', 'ФИО', 'Номер', 'Путь по заездам'],
+      rows: protocol(r).rows.map((x) => [
+        x.place,
+        x.rider.name,
+        x.rider.bib,
+        x.history.map((y) => y.heat + ' · ' + y.place).join(' / '),
+      ]),
+    }
+  check(heats.length, 'Сначала сформируйте сетку.')
+  if (kind === 'start') {
+    const first = heats.filter((x) => round(x) === round(heats[0]))
+    return {
+      kind,
+      title: title + ' · ' + (first[0].moto ? '1/8 финала' : round(first[0])),
+      meta,
+      headers: first[0].moto
+        ? ['Заезд', 'ФИО', '№', 'Мото 1', 'Мото 2', 'Мото 3', 'Очки', 'Место']
+        : ['Заезд', 'ФИО', '№', 'Выбор', 'Место'],
+      rows: first.flatMap((h) =>
+        h.riders.map((x, i) =>
+          h.moto
+            ? [h.index + 1, x.name, x.bib, '', '', '', '', '']
+            : [h.index + 1, x.name, x.bib, i + 1, ''],
+        ),
+      ),
+    }
+  }
+  const h = heats.find((h) => h.id === id)
+  check(h?.ready && !h.skipped, 'Состав ещё не определён.')
+  if (h.moto) {
+    const series = heats.filter((m) => m.moto && m.index === h.index && m.moto <= h.moto!)
+    const original = series[0].riders
+    return {
+      kind,
+      title: title + ' ' + h.id + (h.confirmed ? '' : ' · Черновик'),
+      meta,
+      headers: ['Заезд', 'ФИО', '№', 'Мото 1', 'Мото 2', 'Мото 3', 'Очки', 'Место'],
+      rows: original.map((x) => {
+        const marks = series.map((m) => m.exits?.[x.id] ?? m.places[x.id] ?? '')
+        const sum = marks.reduce<number>((s, m) => s + (typeof m === 'number' ? m : 0), 0)
+        const pos = h.ranking?.indexOf(x) ?? -1
+        return [
+          h.index + 1,
+          x.name,
+          x.bib,
+          marks[0],
+          marks[1] ?? '',
+          marks[2] ?? '',
+          sum || '',
+          h.confirmed && pos >= 0 ? pos + 1 : '',
+        ]
+      }),
+    }
+  }
+  return {
+    kind,
+    title: title + ' ' + h.id + (h.confirmed ? '' : ' · Черновик'),
+    meta,
+    headers: ['Выбор', 'ФИО', '№', 'Рейтинг', 'Очки', 'Место'],
+    rows: h.riders.map((x, i) => [
+      i + 1,
+      x.name,
+      x.bib,
+      x.rating ?? '',
+      h.points?.[x.id] ?? '',
+      h.exits?.[x.id] ?? h.places[x.id] ?? '',
+    ]),
+  }
+}
+export function documentExcel(d: Doc) {
+  const book = new ExcelJS.Workbook()
+  const sh = book.addWorksheet(titles[d.kind], {
+    views: [{ state: 'frozen', ySplit: 2 }],
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      printTitlesRow: '1:2',
+    },
+  })
+  sh.addRow([d.title + '   ' + d.meta])
+  sh.mergeCells(1, 1, 1, d.headers.length)
+  sh.addRow(d.headers)
+  sh.addRows(d.rows)
+  d.headers.forEach((v, i) => {
+    sh.getColumn(i + 1).width = i === 1 ? 38 : i === 2 ? 18 : v === 'Путь по заездам' ? 75 : 13
+  })
+  sh.getColumn(3).numFmt = '@'
+  sh.eachRow((row, i) => {
+    row.height = i === 1 ? 36 : 23
+    row.eachCell((c) => {
+      c.font = {
+        name: 'Calibri',
+        size: i === 1 ? 14 : 11,
+        bold: i <= 2 || Number(c.col) === 3,
+        color: { argb: i === 2 ? 'FFFFFFFF' : 'FF142033' },
+      }
+      c.alignment = {
+        vertical: 'middle',
+        horizontal: Number(c.col) === 2 ? 'left' : 'center',
+        shrinkToFit: true,
+      }
+      c.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: i === 2 ? 'FF142033' : i === 1 ? 'FFC4F76E' : i % 2 ? 'FFEDF2F6' : 'FFFFFFFF' },
+      }
+      c.border = { bottom: { style: 'thin', color: { argb: 'FFC9D2D9' } } }
+    })
+  })
+  return book
+}
+const escapeText = (s: string | number) =>
+  String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+export function documentHtml(d: Doc) {
+  const groups: Row[][] = []
+  for (const row of d.rows) {
+    if (
+      !groups.length ||
+      (d.kind === 'start' ? groups.at(-1)![0][0] !== row[0] : groups.at(-1)!.length === 1)
+    )
+      groups.push([])
+    groups.at(-1)!.push(row)
+  }
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+ <style>@page{size:A4 portrait;margin:13mm}body{font:10pt Arial;color:#142033;margin:0}table{width:100%;border-collapse:collapse}th,td{border:1px solid #8794a2;padding:5px;text-align:center;overflow-wrap:anywhere}tbody,tr{break-inside:avoid}td:nth-child(2){text-align:left;width:30%}td:nth-child(3){font-weight:bold;font-size:11pt}th{background:#e5eaf1}thead tr:first-child th{border:0;background:white;text-align:left;padding:0 0 12px;font-weight:400}h1{font-size:17pt;margin:0 0 6px}tbody:nth-child(odd){background:#f2f5f8}</style></head>
+ <body><table><thead><tr><th colspan="${d.headers.length}"><h1>${escapeText(d.title)}</h1>${escapeText(d.meta)}</th></tr><tr>${d.headers.map((s) => '<th>' + escapeText(s) + '</th>').join('')}</tr></thead>
+ ${groups.map((g) => '<tbody>' + g.map((row) => '<tr>' + row.map((v) => '<td>' + escapeText(v) + '</td>').join('') + '</tr>').join('') + '</tbody>').join('')}</table></body></html>`
+}
