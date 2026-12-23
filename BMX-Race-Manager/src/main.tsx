@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Activity, memo, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Archive,
@@ -46,7 +46,9 @@ const tabs = [
   ['Итоги', Medal],
   ['Журнал', History],
 ] as const
+type View = { snap: Snapshot; current: string; page: Page }
 function App() {
+  const [parked, setParked] = useState<Record<string, View>>({})
   const [page, setPage] = useState<Page>('Соревнования')
   const [snap, setSnap] = useState<Snapshot>()
   const [current, setCurrent] = useState('')
@@ -75,9 +77,20 @@ function App() {
     setCurrent(id)
     go('Заезды')
   }
-  function open(s: Snapshot) {
+  function open(s: Snapshot, switching = false) {
     setSnap(s)
     setFailed(false)
+    if (switching && snap && s.race.eventId && s.race.eventId === snap.race.eventId) {
+      const previous = parked[s.race.id]
+      const rest = { ...parked, [snap.race.id]: { snap, current, page } }
+      delete rest[s.race.id]
+      setParked(rest)
+      if (previous && previous.snap.revision === s.revision) {
+        setCurrent(previous.current)
+        go(previous.page)
+        return
+      }
+    } else if (!inRace || snap?.race.id !== s.race.id) setParked({})
     const list = grid(s.race)
     const next =
       list.find(
@@ -94,7 +107,28 @@ function App() {
   }
   function create(race: Race) {
     try {
-      open(api.create(race))
+      open(api.create(race), inRace)
+    } catch (e) {
+      problem(e)
+    }
+  }
+  function startDemo() {
+    try {
+      const first = api.create(demo())
+      for (const [category, size] of [
+        ['Юниоры', 37],
+        ['Юниорки', 42],
+      ] as const) {
+        const d = demo()
+        api.create({
+          ...d,
+          eventId: first.race.eventId,
+          category,
+          size,
+          riders: d.riders.slice(0, size),
+        })
+      }
+      open(first)
     } catch (e) {
       problem(e)
     }
@@ -135,22 +169,13 @@ function App() {
     if (prev) restore(prev.revision)
     else notify('Вы уже на первой версии.')
   }
-  const controls: Controls = {
-    race: r!,
-    heats,
-    heat,
-    go,
-    select,
-    save,
-    notify,
-    undo,
-  }
   const inRace = tabs.some(([p]) => p === page)
   const list = page === 'Архив' || page === 'Соревнования' ? api.list() : []
   const latest = list[0]
   const load = (id: string) => {
     try {
-      open(api.load(id))
+      if (inRace && r?.id === id) return
+      open(api.load(id), inRace)
     } catch (e) {
       problem(e)
     }
@@ -237,11 +262,7 @@ function App() {
           </button>
           <ChevronRight />
           <strong title={r.name + ' · ' + r.venue + ' · ' + r.organizer}>{r.name}</strong>
-          {r.version ? (
-            <Categories race={r} load={load} create={create} />
-          ) : (
-            <span>{r.category} · 0.1</span>
-          )}
+          {!r.version && <span>{r.category} · 0.1</span>}
           <span>{dateText(r.date)}</span>
           {(r.version ? provisional(r.size) : r.size < 64) && (
             <b className="warn">Предварительно · {r.size}</b>
@@ -270,154 +291,146 @@ function App() {
           </span>
         </section>
       )}
-      <main key={page + (inRace ? r?.id : '')} className={inRace ? 'workspace' : 'home'}>
-        {(page === 'Соревнования' || page === 'Архив') && (
-          <>
-            {page !== 'Архив' && (
-              <section className="hero">
-                <svg viewBox="0 0 600 305" aria-hidden="true" preserveAspectRatio="xMaxYMid slice">
-                  {Array.from({ length: 9 }, (_, i) => (
-                    <path
-                      key={i}
-                      d={`M${100 + i * 24} 350 l170 -196 Q${335 + i * 24} 80 ${250 + i * 24} 25 l-125 -90`}
-                      fill="none"
-                      stroke={i === 5 ? '#b9fa41' : '#41546a'}
-                      strokeWidth={i === 5 ? 9 : 2}
-                    />
-                  ))}
-                </svg>
-                <div>
-                  <h1>{latest ? 'Продолжить гонку' : 'Соревнования'}</h1>
-                  <p>
-                    {latest
-                      ? latest.name + '  ·  ' + latest.category + '  ·  ' + dateText(latest.date)
-                      : 'Создайте гонку или попробуйте судейский пульт на 64 вымышленных участниках.'}
-                  </p>
-                  <div className="row">
-                    {latest && (
-                      <button className="primary" onClick={() => load(latest.id)}>
-                        Продолжить
-                        <ArrowRight />
-                      </button>
-                    )}
-                    <button
-                      className={latest ? 'ghost' : 'primary'}
-                      onClick={() => go('Новое соревнование')}
-                    >
-                      <Plus />
-                      Новое соревнование
-                    </button>
-                    <button className="ghost" onClick={() => create(demo())}>
-                      <Play />
-                      Запустить демо
-                    </button>
-                  </div>
-                </div>
-              </section>
-            )}
-            <div className="row section">
-              <h2>{page === 'Архив' ? 'Архив соревнований' : 'Последние соревнования'}</h2>
-              <div className="spacer" />
-              <button onClick={recover}>
-                <FolderOpen />
-                Открыть копию
-              </button>
+      {inRace && r?.version && <Categories race={r} load={load} create={create} />}
+      {!inRace && (
+        <main key={page} className="home">
+          {(page === 'Соревнования' || page === 'Архив') && (
+            <>
               {page !== 'Архив' && (
-                <button onClick={() => go('Архив')}>
-                  Весь архив
-                  <ArrowRight />
-                </button>
+                <section className="hero">
+                  <svg viewBox="0 0 600 305" aria-hidden="true" preserveAspectRatio="xMaxYMid slice">
+                    {Array.from({ length: 9 }, (_, i) => (
+                      <path
+                        key={i}
+                        d={`M${100 + i * 24} 350 l170 -196 Q${335 + i * 24} 80 ${250 + i * 24} 25 l-125 -90`}
+                        fill="none"
+                        stroke={i === 5 ? '#b9fa41' : '#41546a'}
+                        strokeWidth={i === 5 ? 9 : 2}
+                      />
+                    ))}
+                  </svg>
+                  <div>
+                    <h1>{latest ? 'Продолжить гонку' : 'Соревнования'}</h1>
+                    <p>
+                      {latest
+                        ? latest.name + '  ·  ' + latest.category + '  ·  ' + dateText(latest.date)
+                        : 'Создайте гонку или попробуйте судейский пульт с тремя демокатегориями.'}
+                    </p>
+                    <div className="row">
+                      {latest && (
+                        <button className="primary" onClick={() => load(latest.id)}>
+                          Продолжить
+                          <ArrowRight />
+                        </button>
+                      )}
+                      <button
+                        className={latest ? 'ghost' : 'primary'}
+                        onClick={() => go('Новое соревнование')}
+                      >
+                        <Plus />
+                        Новое соревнование
+                      </button>
+                      <button className="ghost" onClick={startDemo}>
+                        <Play />
+                        Запустить демо
+                      </button>
+                    </div>
+                  </div>
+                </section>
               )}
-            </div>
-            {list.length ? (
-              <div className="panel">
-                {list.slice(0, page === 'Архив' ? undefined : 5).map((x) => (
-                  <button key={x.id} className="event" onClick={() => load(x.id)}>
-                    <span className="inline">
-                      <CalendarDays />
-                      {dateText(x.date)}
-                    </span>
-                    <strong>{x.name}</strong>
-                    <span>{x.category}</span>
-                    <span>
-                      {x.started
-                        ? x.done + ' из ' + x.total + ' заездов'
-                        : x.count + ' из ' + x.size + ' участников'}
-                    </span>
-                    <ChevronRight />
+              <div className="row section">
+                <h2>{page === 'Архив' ? 'Архив соревнований' : 'Последние соревнования'}</h2>
+                <div className="spacer" />
+                <button onClick={recover}>
+                  <FolderOpen />
+                  Открыть копию
+                </button>
+                {page !== 'Архив' && (
+                  <button onClick={() => go('Архив')}>
+                    Весь архив
+                    <ArrowRight />
                   </button>
-                ))}
+                )}
               </div>
-            ) : (
-              <div className="empty">
-                <Archive size={34} />
-                Здесь появятся сохранённые соревнования.
-              </div>
-            )}
-          </>
-        )}
-        {page === 'Новое соревнование' && <Create create={create} back={() => go('Соревнования')} />}
-        {page === 'Настройки' && (
-          <section className="narrow">
-            <h1>Настройки</h1>
-            <article className="panel padded">
-              <h2>Оформление</h2>
-              <p>Для работы на солнце рекомендуем светлую тему.</p>
-              <button onClick={toggle}>
-                {dark ? <Sun /> : <Moon />}Включить {dark ? 'светлую' : 'тёмную'} тему
-              </button>
-              <hr />
-              <h2>Данные на этом компьютере</h2>
-              <p>
-                Изменения гонки сохраняются автоматически. Для переноса откройте гонку и нажмите «Копия».
-                При восстановлении создаётся отдельное соревнование.
-              </p>
-              <button onClick={recover}>
-                <FolderOpen />
-                Открыть копию
-              </button>
-              <hr />
-              <h2>Правила</h2>
-              <p>
-                Для новых гонок действуют три мото в 1/8 финала, допуск по готовности пары и финалы от
-                последних мест к первым. Подтверждённые места защищены. Соревнования версии 0.1
-                открываются по прежним правилам.
-              </p>
-            </article>
-          </section>
-        )}
-        {page === 'Участники' && <Registration {...controls} />}
-        {page === 'Заезды' && <Console {...controls} />}
-        {page === 'Сетка' && <Bracket {...controls} />}
-        {page === 'Итоги' && <Results {...controls} revision={snap!.revision} />}
-        {page === 'Журнал' && r && (
-          <>
-            <div className="row section">
-              <h1>Журнал изменений</h1>
-              <div className="spacer" />
-              <button onClick={undo}>
-                <Undo2 />
-                Отменить действие
-              </button>
-            </div>
-            <div className="panel">
-              {api.log(r.id).map((e, i) => (
-                <div className="row log" key={e.revision}>
-                  <b>№ {e.revision}</b>
-                  <span>{new Date(e.time).toLocaleString('ru')}</span>
-                  <strong>{e.label}</strong>
-                  <div className="spacer" />
-                  {i ? (
-                    <button onClick={() => restore(e.revision)}>Восстановить</button>
-                  ) : (
-                    <b className="ok">Текущая версия</b>
-                  )}
+              {list.length ? (
+                <div className="panel">
+                  {list.slice(0, page === 'Архив' ? undefined : 5).map((x) => (
+                    <button key={x.id} className="event" onClick={() => load(x.id)}>
+                      <span className="inline">
+                        <CalendarDays />
+                        {dateText(x.date)}
+                      </span>
+                      <strong>{x.name}</strong>
+                      <span>{x.category}</span>
+                      <span>
+                        {x.started
+                          ? x.done + ' из ' + x.total + ' заездов'
+                          : x.count + ' из ' + x.size + ' участников'}
+                      </span>
+                      <ChevronRight />
+                    </button>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </>
-        )}
-      </main>
+              ) : (
+                <div className="empty">
+                  <Archive size={34} />
+                  Здесь появятся сохранённые соревнования.
+                </div>
+              )}
+            </>
+          )}
+          {page === 'Новое соревнование' && <Create create={create} back={() => go('Соревнования')} />}
+          {page === 'Настройки' && (
+            <section className="narrow">
+              <h1>Настройки</h1>
+              <article className="panel padded">
+                <h2>Оформление</h2>
+                <p>Для работы на солнце рекомендуем светлую тему.</p>
+                <button onClick={toggle}>
+                  {dark ? <Sun /> : <Moon />}Включить {dark ? 'светлую' : 'тёмную'} тему
+                </button>
+                <hr />
+                <h2>Данные на этом компьютере</h2>
+                <p>
+                  Изменения гонки сохраняются автоматически. Для переноса откройте гонку и нажмите
+                  «Копия». При восстановлении создаётся отдельное соревнование.
+                </p>
+                <button onClick={recover}>
+                  <FolderOpen />
+                  Открыть копию
+                </button>
+                <hr />
+                <h2>Правила</h2>
+                <p>
+                  В 1/8 финала группы проводят три мото в одном составе. При равной сумме решает третье
+                  мото. Пара может стартовать по готовности. Финалы идут от последних мест к первым.
+                  Подтверждённые места защищены. Соревнования версии 0.1 открываются по прежним правилам.
+                </p>
+              </article>
+            </section>
+          )}
+        </main>
+      )}
+      {/* В скрытой вкладке React сохраняет форму и отключает обработчики клавиатуры. */}
+      {inRace &&
+        snap &&
+        [...Object.values(parked), { snap, current, page }].map((view) => {
+          const active = view.snap.race.id === snap.race.id
+          const id = view.snap.race.id
+          return (
+            <Activity key={id} mode={active ? 'visible' : 'hidden'}>
+              <main
+                key={view.page}
+                id={'panel-' + id}
+                className="workspace"
+                role={view.snap.race.version ? 'tabpanel' : undefined}
+                aria-labelledby={view.snap.race.version ? 'tab-' + id : undefined}
+              >
+                <RaceView view={view} handlers={{ go, select, save, notify, undo, restore }} />
+              </main>
+            </Activity>
+          )
+        })}
       {notice && (
         <div role="alert" className={'toast ' + (notice.error ? 'error' : '')}>
           {notice.text}
@@ -429,6 +442,56 @@ function App() {
     </div>
   )
 }
+const RaceView = memo(
+  function RaceView({
+    view,
+    handlers,
+  }: {
+    view: View
+    handlers: Omit<Controls, 'race' | 'heats' | 'heat'> & { restore: (target: number) => void }
+  }) {
+    const { snap, current, page } = view
+    const r = snap.race
+    const heats = grid(r)
+    const heat =
+      heats.find((h) => h.id === current) ??
+      heats.find((h) => !h.confirmed && h.allowed) ??
+      heats.at(-1)!
+    const controls: Controls = { ...handlers, race: r, heats, heat }
+    if (page === 'Участники') return <Registration {...controls} />
+    if (page === 'Заезды') return <Console {...controls} />
+    if (page === 'Сетка') return <Bracket {...controls} />
+    if (page === 'Итоги') return <Results {...controls} revision={snap.revision} />
+    return (
+      <>
+        <div className="row section">
+          <h1>Журнал изменений</h1>
+          <div className="spacer" />
+          <button onClick={handlers.undo}>
+            <Undo2 />
+            Отменить действие
+          </button>
+        </div>
+        <div className="panel">
+          {api.log(r.id).map((e, i) => (
+            <div className="row log" key={e.revision}>
+              <b>№ {e.revision}</b>
+              <span>{new Date(e.time).toLocaleString('ru')}</span>
+              <strong>{e.label}</strong>
+              <div className="spacer" />
+              {i ? (
+                <button onClick={() => handlers.restore(e.revision)}>Восстановить</button>
+              ) : (
+                <b className="ok">Текущая версия</b>
+              )}
+            </div>
+          ))}
+        </div>
+      </>
+    )
+  },
+  (prev, next) => prev.view === next.view,
+)
 function Create({ create, back }: { create: (r: Race) => void; back: () => void }) {
   const [r, set] = useState(blank)
   return (
@@ -484,8 +547,8 @@ function Create({ create, back }: { create: (r: Race) => void; back: () => void 
         </p>
         {r.size >= 33 && (
           <p>
-            В каждой группе 1/8 финала пройдут три мото с суммированием мест. При равенстве очков порядок
-            определит судья.
+            В каждой группе 1/8 финала пройдут три мото с суммированием мест. При равенстве очков выше
+            будет тот, кто лучше финишировал в третьем мото.
           </p>
         )}
         {provisional(r.size) && (

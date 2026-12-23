@@ -34,6 +34,10 @@ export function lineups(r: Race) {
     })
   })
 }
+// Свободная позиция не участвует в подсчёте мест и не получает статус DNS.
+export function slots(h: Heat): (Rider | null)[] {
+  return h.ready ? Array.from({ length: 8 }, (_, i) => h.riders[i] ?? null) : []
+}
 export const finished = (h: Heat) => h.confirmed || !!h.skipped
 export const finishers = (h: Heat) => h.riders.filter((x) => !h.exits?.[x.id])
 export function orderByHeat(h: Heat) {
@@ -69,7 +73,10 @@ function validateResult(h: Heat, raw: Race['results'][string]) {
     'Места должны быть разными и в пределах заезда.',
   )
   check(!h.confirmed || complete(h), 'Проставьте места финишировавшим подряд с первого.')
-  check(!raw.tieOrder || h.moto === 3, 'Некорректное решение по очкам.')
+  check(
+    !raw.tieOrder || (h.confirmed && h.moto === 3 && Array.isArray(raw.tieOrder)),
+    'Некорректное решение по очкам.',
+  )
 }
 function score(h: Heat, previous?: Heat) {
   h.points = Object.fromEntries(
@@ -78,9 +85,12 @@ function score(h: Heat, previous?: Heat) {
   if (h.moto !== 3 || !complete(h)) return
   const points = h.points
   const active = finishers(h)
+  // Решения судьи в уже подтверждённых гонках 0.2 сохраняют прежнюю сетку.
   const manual = h.tieOrder
   const sorted = active.sort(
-    (a, b) => points[a.id] - points[b.id] || (manual?.indexOf(a.id) ?? 0) - (manual?.indexOf(b.id) ?? 0),
+    (a, b) =>
+      points[a.id] - points[b.id] ||
+      (manual ? manual.indexOf(a.id) - manual.indexOf(b.id) : h.places[a.id] - h.places[b.id]),
   )
   h.tied = !unique(active.map((x) => points[x.id]))
   if (manual)
@@ -90,7 +100,6 @@ function score(h: Heat, previous?: Heat) {
         sorted.every((x, i) => manual[i] === x.id),
       'Судья может менять порядок только при равных очках.',
     )
-  check(!h.confirmed || !h.tied || manual, 'Укажите порядок при равенстве очков.')
   h.ranking = sorted
 }
 

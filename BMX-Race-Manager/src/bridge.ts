@@ -4,7 +4,7 @@ export type Output = 'pdf' | 'xlsx' | 'print'
 import type { Race, Snapshot, Entry, Summary } from './core/model'
 import type { Action } from './core/commands'
 export interface Bridge {
-  list: () => Summary[]
+  list: () => (Summary & { created: number })[]
   directory: (id: string) => Rider[]
   document: (
     id: string,

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, FileDown, Minus, Plus, Search } from 'lucide-react'
+import { slots } from '../core/moto'
 import { standings } from '../core/report'
 import { status } from '../core/engine'
 import { stages, round } from '../core/rules'
@@ -128,21 +129,31 @@ export function Bracket({ race, heat, heats, select }: Controls) {
           </p>
           {focus.riders.length ? (
             <>
-              {focus.riders.map((x) => (
-                <div key={x.id} className={'row rider ' + (found.includes(x) ? 'ok' : '')}>
-                  <b>{x.bib}</b>
-                  <span>{x.name}</span>
-                  <div className="spacer" />
-                  <strong>
-                    {focus.exits?.[x.id] ?? focus.places[x.id] ?? '–'}
-                    {focus.moto ? ' / Σ ' + focus.points?.[x.id] : ''}
-                  </strong>
-                </div>
-              ))}
+              {(race.version ? slots(focus) : focus.riders).map((x, i) =>
+                !x ? (
+                  <div className="row rider muted" key={'empty-' + i}>
+                    — Свободно
+                  </div>
+                ) : (
+                  <div key={x.id} className={'row rider ' + (found.includes(x) ? 'ok' : '')}>
+                    <b>{x.bib}</b>
+                    <span>{x.name}</span>
+                    <div className="spacer" />
+                    <strong>
+                      {focus.exits?.[x.id] ?? focus.places[x.id] ?? '–'}
+                      {focus.moto ? ' / Σ ' + focus.points?.[x.id] : ''}
+                    </strong>
+                  </div>
+                ),
+              )}
               <p>{focus.moto ? 'Место и сумма очков за мото.' : 'Справа указано место в заезде.'}</p>
             </>
           ) : (
-            <p>Ожидаются {focus.sources.join(' и ')}.</p>
+            <p>
+              {focus.skipped
+                ? 'Нет участников. Заезд пропущен.'
+                : 'Ожидаются ' + focus.sources.join(' и ') + '.'}
+            </p>
           )}
           <button onClick={() => select(focus.id)}>
             Открыть заезд

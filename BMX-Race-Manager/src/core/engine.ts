@@ -168,12 +168,12 @@ export function enter(r: Race, id: string, rider: string, place: number | null) 
   grid(updated)
   return updated
 }
-export function confirmHeat(r: Race, id: string, tieOrder?: string[]) {
+export function confirmHeat(r: Race, id: string) {
   const h = grid(r).find((h) => h.id === id)
   check(h?.allowed && !h.confirmed, 'Заезд закрыт или уже подтверждён.')
   const updated = {
     ...r,
-    results: { ...r.results, [id]: { places: h.places, exits: h.exits, tieOrder, confirmed: true } },
+    results: { ...r.results, [id]: { places: h.places, exits: h.exits, confirmed: true } },
   }
   grid(updated)
   return updated

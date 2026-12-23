@@ -19,7 +19,8 @@ it('Справочник переносит последний итог, не с
     const s = db.create({ ...base, riders: roster, started: true })
     const b = db.create({ ...base, id: 'second', category: 'Б', riders: roster })
     db.create({ ...base, id: 'third', category: 'В' })
-    expect(() => db.create({ ...base, id: 'fourth', category: 'Г' })).toThrow()
+    db.create({ ...base, id: 'fourth', category: 'Г' })
+    expect(() => db.create({ ...base, id: 'fifth', category: ' г ' })).toThrow()
     let current = s
     for (const [i, x] of roster.entries())
       current = db.change(base.id, current.revision, {
@@ -36,6 +37,13 @@ it('Справочник переносит последний итог, не с
     expect(directory).toHaveLength(8)
     expect(directory[0].rating).toBe(8)
     expect(db.load(base.id)).toEqual(closed)
+    expect(
+      db
+        .list()
+        .filter((x) => x.eventId === base.eventId)
+        .sort((a, b) => a.created - b.created)
+        .map((x) => x.category),
+    ).toEqual(['А', 'Б', 'В', 'Г'])
   } finally {
     db.close()
   }
@@ -86,4 +94,13 @@ it('Документы, защита от разметки и совместим
   const b = new Excel.Workbook()
   await b.xlsx.load(await documentExcel(start).xlsx.writeBuffer())
   expect(b.worksheets[0].getCell('C3').value).toBe('007')
+})
+it('В стартовом протоколе и карточке заезда учитываются свободные позиции', () => {
+  const r = newDemo()
+  r.size = 42
+  r.riders = r.riders.slice(0, 42)
+  const start = documentData(r, 'start')
+  expect(start.rows).toHaveLength(64)
+  expect(start.rows.filter((row) => !row[1])).toHaveLength(22)
+  expect(documentData(r, 'heat', 'М1.1').rows[7]).toEqual([1, '', '', '', '', '', '', ''])
 })

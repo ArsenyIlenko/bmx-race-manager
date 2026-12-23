@@ -3,6 +3,7 @@ import type { DocumentKind } from '../src/bridge'
 import { check, type Race } from '../src/core/model'
 import { grid } from '../src/core/engine'
 import { round, provisional } from '../src/core/rules'
+import { slots } from '../src/core/moto'
 import { protocol } from '../src/core/report'
 
 const titles = {
@@ -61,10 +62,14 @@ export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
         ? ['Заезд', 'ФИО', '№', 'Мото 1', 'Мото 2', 'Мото 3', 'Очки', 'Место']
         : ['Заезд', 'ФИО', '№', 'Выбор', 'Место'],
       rows: first.flatMap((h) =>
-        h.riders.map((x, i) =>
-          h.moto
-            ? [h.index + 1, x.name, x.bib, '', '', '', '', '']
-            : [h.index + 1, x.name, x.bib, i + 1, ''],
+        (r.version ? slots(h) : h.riders).map((x, i) =>
+          !x
+            ? h.moto
+              ? [h.index + 1, '', '', '', '', '', '', '']
+              : [h.index + 1, '', '', i + 1, '']
+            : h.moto
+              ? [h.index + 1, x.name, x.bib, '', '', '', '', '']
+              : [h.index + 1, x.name, x.bib, i + 1, ''],
         ),
       ),
     }
@@ -73,13 +78,14 @@ export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
   check(h?.ready && !h.skipped, 'Состав ещё не определён.')
   if (h.moto) {
     const series = heats.filter((m) => m.moto && m.index === h.index && m.moto <= h.moto!)
-    const original = series[0].riders
+    const original = slots(series[0])
     return {
       kind,
       title: title + ' ' + h.id + (h.confirmed ? '' : ' · Черновик'),
       meta,
       headers: ['Заезд', 'ФИО', '№', 'Мото 1', 'Мото 2', 'Мото 3', 'Очки', 'Место'],
       rows: original.map((x) => {
+        if (!x) return [h.index + 1, '', '', '', '', '', '', '']
         const marks = series.map((m) => m.exits?.[x.id] ?? m.places[x.id] ?? '')
         const sum = marks.reduce<number>((s, m) => s + (typeof m === 'number' ? m : 0), 0)
         const pos = h.ranking?.indexOf(x) ?? -1
@@ -101,14 +107,18 @@ export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
     title: title + ' ' + h.id + (h.confirmed ? '' : ' · Черновик'),
     meta,
     headers: ['Выбор', 'ФИО', '№', 'Рейтинг', 'Очки', 'Место'],
-    rows: h.riders.map((x, i) => [
-      i + 1,
-      x.name,
-      x.bib,
-      x.rating ?? '',
-      h.points?.[x.id] ?? '',
-      h.exits?.[x.id] ?? h.places[x.id] ?? '',
-    ]),
+    rows: (r.version ? slots(h) : h.riders).map((x, i) =>
+      !x
+        ? [i + 1, '', '', '', '', '']
+        : [
+            i + 1,
+            x.name,
+            x.bib,
+            x.rating ?? '',
+            h.points?.[x.id] ?? '',
+            h.exits?.[x.id] ?? h.places[x.id] ?? '',
+          ],
+    ),
   }
 }
 export function documentExcel(d: Doc) {

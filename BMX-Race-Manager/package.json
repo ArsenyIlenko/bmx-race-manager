@@ -1,6 +1,6 @@
 {
   "name": "bmx-race-manager",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Локальный судейский пульт для BMX Race",
   "author": "BMX Race Manager",
@@ -38,7 +38,7 @@
     "electronDist": "node_modules/electron/dist",
     "npmRebuild": false,
     "directories": {
-      "output": "release/0.2.0"
+      "output": "release/0.3.0"
     },
     "files": [
       "dist/**/*",

@@ -918,3 +918,119 @@ dialog p {
     font-size: 13px;
   }
 }
+.categoryBar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex: none;
+  padding: 5px 3vw 0;
+  background: var(--tint);
+  box-shadow: inset 0 -1px var(--line);
+}
+.categoryTabs {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.categoryTabs button {
+  flex: 0 0 auto;
+  border-radius: 9px 9px 0 0;
+  background: transparent;
+  color: var(--muted);
+  min-height: 38px;
+  padding: 4px 14px;
+  gap: 10px;
+}
+.categoryTabs button:hover:not(:disabled) {
+  background: var(--surface);
+}
+.categoryTabs button:focus-visible {
+  outline-offset: -3px;
+}
+.categoryTabs button[aria-selected='true'] {
+  background: var(--bg);
+  color: var(--text);
+  border-bottom-color: var(--bg);
+  box-shadow: inset 0 3px var(--lime);
+}
+.categoryTabs strong {
+  max-width: min(19vw, 275px);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.tabIndex {
+  font-size: 12px;
+  line-height: 21px;
+  width: 21px;
+  text-align: center;
+  border-radius: 5px;
+  color: var(--muted);
+  background: var(--surface);
+}
+[aria-selected='true'] .tabIndex {
+  background: var(--lime);
+  color: #142033;
+}
+.categoryTabs small {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+.categoryBar > button {
+  min-height: 31px;
+  padding: 3px 9px;
+  background: transparent;
+  color: var(--muted);
+  gap: 5px;
+  align-self: center;
+  margin-bottom: 4px;
+  font-size: 14px;
+  border-color: transparent;
+}
+.categoryBar > button:hover:not(:disabled) {
+  background: var(--surface);
+}
+.vacancy {
+  flex: 1;
+  color: var(--muted);
+  border-top: 1px dashed var(--line);
+  font-size: 14px;
+  background: color-mix(in srgb, var(--tint) 35%, transparent);
+}
+@media (max-height: 740px) {
+  .categoryBar {
+    padding-top: 2px;
+  }
+  .categoryTabs button {
+    min-height: 32px;
+  }
+  .categoryBar > button {
+    margin-bottom: 1px;
+  }
+  .console {
+    min-height: 480px;
+    padding-block: 6px;
+  }
+  .racer select {
+    min-height: 26px;
+    padding-block: 1px;
+  }
+  .queueItem {
+    min-height: 39px;
+    padding-block: 1px;
+  }
+  .modebar {
+    padding-block: 5px;
+  }
+}
+@media (max-width: 1220px) {
+  .categoryBar {
+    padding-inline: 2vw;
+  }
+  .categoryTabs button {
+    gap: 7px;
+    padding-inline: 9px;
+  }
+}

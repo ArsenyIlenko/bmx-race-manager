@@ -17,11 +17,14 @@ export class Store {
  CREATE INDEX IF NOT EXISTS by_race ON versions(id,revision);
  CREATE TABLE IF NOT EXISTS races (id TEXT PRIMARY KEY,revision INTEGER NOT NULL, info TEXT NOT NULL);`)
   }
-  list(): Summary[] {
+  list(): (Summary & { created: number })[] {
     return this.db
-      .prepare('SELECT info FROM races ORDER BY revision DESC')
+      .prepare(
+        `SELECT info, (SELECT min(revision) FROM versions WHERE id = races.id) AS created
+        FROM races ORDER BY revision DESC`,
+      )
       .all()
-      .map((row) => JSON.parse(String(row.info)))
+      .map((row) => ({ ...JSON.parse(String(row.info)), created: Number(row.created) }))
   }
   load(id: string, revision?: number): Snapshot {
     const row =
@@ -94,7 +97,6 @@ export class Store {
   create(race: Race) {
     if (race.version === 2) {
       const peers = this.list().filter((x) => x.eventId === race.eventId)
-      check(peers.length < 3, 'В соревновании уже три категории.')
       check(
         !peers.some((x) => x.category.trim().toLowerCase() === race.category.trim().toLowerCase()),
         'Такая категория уже есть.',

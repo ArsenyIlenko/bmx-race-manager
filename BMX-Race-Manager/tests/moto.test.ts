@@ -2,7 +2,7 @@ import { it, expect } from 'vitest'
 import { newDemo } from '../src/core/demo'
 import { grid, enter, confirmHeat, reopen } from '../src/core/engine'
 import { change } from '../src/core/commands'
-import { dropped, finished, finishers, lineups } from '../src/core/moto'
+import { dropped, finished, finishers, lineups, slots } from '../src/core/moto'
 import { protocol, standings } from '../src/core/report'
 import type { Race } from '../src/core/model'
 function category(size = 64) {
@@ -25,13 +25,12 @@ function run(r: Race, seed = 1, random = false) {
       exits: h.exits,
       places: Object.fromEntries(list.map((x, j) => [x.id, j + 1])),
     }
-    const ready = grid(r).find((x) => x.id === h.id)!
-    r = confirmHeat(r, h.id, ready.tied ? ready.ranking!.map((x) => x.id) : undefined)
+    r = confirmHeat(r, h.id)
   }
   expect(grid(r).every(finished)).toBe(true)
   return r
 }
-it('Полная сетка 0.2.0, сто воспроизводимых гонок', () => {
+it('Полная сетка 0.3.0, сто воспроизводимых гонок', () => {
   for (let seed = 1; seed <= 100; seed++) {
     const r = run(category(), seed, true)
     const heats = grid(r)
@@ -45,8 +44,7 @@ it('Полная сетка 0.2.0, сто воспроизводимых гон�
       const expected = sources.map((p) =>
         [...p.riders].sort((a, b) =>
           p.points
-            ? p.points[a.id] - p.points[b.id] ||
-              (p.tieOrder?.indexOf(a.id) ?? 0) - (p.tieOrder?.indexOf(b.id) ?? 0)
+            ? p.points[a.id] - p.points[b.id] || p.places[a.id] - p.places[b.id]
             : p.places[a.id] - p.places[b.id],
         ),
       )
@@ -85,17 +83,21 @@ it('Три суммы, равенство и допуск по паре', () => 
       const ready = grid(r).find((x) => x.id === id)!
       if (m === 3) {
         expect(ready.points![h.riders[0].id]).toEqual(5)
-        expect(() => confirmHeat(r, id)).toThrow()
-        const ids = ready.ranking!.map((x) => x.id)
-        expect(() => confirmHeat(r, id, [...ids].reverse())).toThrow()
-        ;[ids[0], ids[1]] = [ids[1], ids[0]]
-        r = confirmHeat(r, id, ids)
-      } else r = confirmHeat(r, id)
+        expect(ready.ranking!.slice(0, 2).map((x) => ready.places[x.id])).toEqual([1, 3])
+      }
+      r = confirmHeat(r, id)
     }
   const q = grid(r).find((x) => x.id === 'Ч1')!
   expect(q.allowed).toBe(true)
   expect(q.riders.slice(0, 4).map((x) => x.rating)).toEqual([9, 13, 1, 5])
   expect(() => reopen(r, 'М1.1', true)).toThrow()
+  const legacy = structuredClone(r)
+  const old = grid(r)
+    .find((h) => h.id === 'М3.1')!
+    .ranking!.map((x) => x.id)
+  ;[old[0], old[1]] = [old[1], old[0]]
+  legacy.results['М3.1'].tieOrder = old
+  expect(grid(legacy).find((h) => h.id === 'Ч1')!.riders[0].rating).toBe(1)
 })
 it('Дозаявка и обмен местами без повторов и смены числа групп', () => {
   const full = category(32)
@@ -154,4 +156,34 @@ it('Изменение места в черновике требует осно�
   const [fixed, label] = change(race, { ...edit, reason: 'Проверка' })
   expect(label).toContain('было 1 · Проверка')
   expect(fixed.results['М1.1'].places).toEqual({})
+})
+it('Три равные суммы на границе прохода определяет последнее мото', () => {
+  let race = category()
+  for (const n of [1, 5]) {
+    const group = lineups(race)[n - 1]
+    for (const [m, places] of ['12345678', '12453678', '12534678'].entries()) {
+      const id = 'М' + (m + 1) + '.' + n
+      expect(grid(race).find((x) => x.id === id)!.riders).toEqual(group)
+      group.forEach((x, i) => (race = enter(race, id, x.id, Number(places[i]))))
+      race = change(race, { type: 'confirm', heat: id })[0]
+    }
+  }
+  const last = grid(race).find((x) => x.id === 'М3.1')!
+  expect(last.ranking!.slice(2, 5).map((x) => last.points![x.id])).toEqual([12, 12, 12])
+  expect(last.ranking!.slice(2, 5).map((x) => last.places[x.id])).toEqual([3, 4, 5])
+  expect(grid(race).find((h) => h.id === 'Ч1')!.riders[6]).toEqual(last.riders[4])
+  expect(grid(race).find((h) => h.id === 'Ч5')!.riders[0]).toEqual(last.riders[2])
+})
+it('В неполных заездах 33–42 свободные места остаются пустыми', () => {
+  for (let n = 33; n <= 42; n++) {
+    const heats = grid(run(category(n)))
+    for (const h of heats) {
+      expect(slots(h)).toHaveLength(8)
+      expect(slots(h).filter(Boolean)).toEqual(h.riders)
+      expect(Object.keys(h.exits ?? {})).toHaveLength(0)
+    }
+    const finals = heats.filter((x) => x.stage === 3 && x.range[0] >= 33)
+    expect(finals.flatMap((h) => h.riders)).toHaveLength(n - 32)
+    if (n === 42) expect(finals.map((h) => h.riders.length)).toEqual([2, 8])
+  }
 })

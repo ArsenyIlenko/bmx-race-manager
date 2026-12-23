@@ -1,4 +1,4 @@
-import { useState, useRef, type ReactNode } from 'react'
+import { useEffect, useState, useRef, type ReactNode } from 'react'
 import { FileText, Users, Plus, Printer, X, ArrowRightLeft } from 'lucide-react'
 import type { DocumentKind, Output } from '../bridge'
 import type { Race, Rider, Heat } from '../core/model'
@@ -52,64 +52,116 @@ export function Categories({
   create: (r: Race) => void
 }) {
   const [category, set] = useState('')
-  const peers = window.bmx.list().filter((x) => x.eventId === r.eventId)
+  const peers = window.bmx
+    .list()
+    .filter((x) => x.eventId === r.eventId)
+    .sort((a, b) => a.created - b.created)
+  const active = peers.findIndex((p) => p.id === r.id)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    ref.current
+      ?.querySelector('[aria-selected=true]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [r.id])
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (!e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]')) return
+      const target =
+        e.key === 'Tab'
+          ? (active + (e.shiftKey ? -1 : 1) + peers.length) % peers.length
+          : /^Digit[1-9]$/.test(e.code)
+            ? Number(e.code.slice(-1)) - 1
+            : -1
+      if (!peers[target]) return
+      e.preventDefault()
+      load(peers[target].id)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
   return (
-    <>
-      <select aria-label="Текущая категория" value={r.id} onChange={(e) => load(e.target.value)}>
-        {peers.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.category} · {p.started ? p.done + '/' + p.total : p.count + ' уч.'}
-          </option>
+    <section className="categoryBar">
+      <div ref={ref} className="categoryTabs" role="tablist" aria-label="Возрастные категории">
+        {peers.map((p, i) => (
+          <button
+            key={p.id}
+            id={'tab-' + p.id}
+            role="tab"
+            aria-selected={r.id === p.id}
+            aria-controls={r.id === p.id ? 'panel-' + p.id : undefined}
+            tabIndex={p.id === r.id ? 0 : -1}
+            title={p.category + (i < 9 ? ' · Ctrl+' + (i + 1) : '')}
+            onClick={() => load(p.id)}
+            onKeyDown={(e) => {
+              if (e.ctrlKey || e.altKey) return
+              const j =
+                e.key === 'ArrowRight'
+                  ? (i + 1) % peers.length
+                  : e.key === 'ArrowLeft'
+                    ? (i - 1 + peers.length) % peers.length
+                    : e.key === 'Home'
+                      ? 0
+                      : e.key === 'End'
+                        ? peers.length - 1
+                        : -1
+              if (j < 0) return
+              e.preventDefault()
+              load(peers[j].id)
+              document.getElementById('tab-' + peers[j].id)?.focus()
+            }}
+          >
+            <span className="tabIndex">{i + 1}</span>
+            <strong>{p.category}</strong>
+            <small>{p.started ? p.done + '/' + p.total : p.count + ' уч.'}</small>
+          </button>
         ))}
-      </select>
-      {peers.length < 3 && (
-        <Popup
-          title="Новая возрастная категория"
-          button={
-            <>
-              <Plus />
-              Категория
-            </>
-          }
-        >
-          {(close) => (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                close()
-                create({
-                  ...newRace(),
-                  eventId: r.eventId,
-                  judge: r.judge,
-                  date: r.date,
-                  name: r.name,
-                  venue: r.venue,
-                  organizer: r.organizer,
-                  category: category.trim(),
-                  demo: r.demo,
-                })
-                set('')
-              }}
+      </div>
+      <Popup
+        title="Новая возрастная категория"
+        button={
+          <>
+            <Plus />
+            Категория
+          </>
+        }
+      >
+        {(close) => (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              close()
+              create({
+                ...newRace(),
+                eventId: r.eventId,
+                judge: r.judge,
+                date: r.date,
+                name: r.name,
+                venue: r.venue,
+                organizer: r.organizer,
+                category: category.trim(),
+                demo: r.demo,
+              })
+              set('')
+            }}
+          >
+            <p>Участники и результаты ведутся отдельно. Число участников задаётся при регистрации.</p>
+            <label>
+              Название категории
+              <input required maxLength={150} value={category} onChange={(e) => set(e.target.value)} />
+            </label>
+            <button
+              className="primary"
+              disabled={
+                !category.trim() ||
+                peers.some((x) => x.category.toLowerCase() === category.trim().toLowerCase())
+              }
             >
-              <p>Участники и результаты ведутся отдельно. Число участников задаётся при регистрации.</p>
-              <label>
-                Название категории
-                <input required maxLength={150} value={category} onChange={(e) => set(e.target.value)} />
-              </label>
-              <button
-                className="primary"
-                disabled={
-                  !category.trim() ||
-                  peers.some((x) => x.category.toLowerCase() === category.trim().toLowerCase())
-                }
-              >
-                Добавить категорию
-              </button>
-            </form>
-          )}
-        </Popup>
-      )}
-    </>
+              Добавить категорию
+            </button>
+          </form>
+        )}
+      </Popup>
+    </section>
   )
 }
 export function Documents({

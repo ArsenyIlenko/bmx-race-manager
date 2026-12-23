@@ -13,7 +13,7 @@ export type Action =
       place: number | null
       reason?: string
     }
-  | { type: 'confirm'; heat: string; tieOrder?: string[]; reason?: string }
+  | { type: 'confirm'; heat: string }
   | {
       type: 'exit'
       heat: string
@@ -106,12 +106,12 @@ export function change(r: Race, a: Action): [Race, string] {
           (correcting ? ' · было ' + old + ' · ' + a.reason!.trim() : ''),
       ]
     }
-    case 'confirm':
-      if (a.tieOrder) check(a.reason?.trim(), 'Укажите основание решения.')
-      return [
-        confirmHeat(r, a.heat, a.tieOrder),
-        a.heat + (a.tieOrder ? ' · равные очки · ' + a.reason : ' · подтверждение'),
-      ]
+    case 'confirm': {
+      check(!('tieOrder' in a), 'При равных очках порядок определяет последнее мото.')
+      const result = confirmHeat(r, a.heat)
+      const tied = grid(result).find((h) => h.id === a.heat)?.tied
+      return [result, a.heat + ' · подтверждение' + (tied ? ' · равные очки, порядок по мото 3' : '')]
+    }
     case 'reopen':
       return [reopen(r, a.heat, a.approved), a.heat + ' · исправление']
     default:

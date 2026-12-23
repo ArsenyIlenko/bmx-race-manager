@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   Check,
@@ -17,8 +17,7 @@ import {
 import { grid, dependents, status } from '../core/engine'
 import type { Rider, Heat } from '../core/model'
 import { round } from '../core/rules'
-import { finished, complete as validFinish, finishers } from '../core/moto'
-import { Resolution } from './Tools'
+import { finished, complete as validFinish, finishers, slots } from '../core/moto'
 import { confirmHeat } from '../core/engine'
 import type { Exit } from '../core/model'
 import { pad, type Controls } from './types'
@@ -55,9 +54,15 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
     if (mode === 0) refs.current[h.riders.findIndex((x) => !h.places[x.id] && !h.exits?.[x.id])]?.focus()
     if (mode === 1) field.current?.focus()
   }
-  useEffect(() => {
-    setBib('')
-    focusEmpty()
+  const last = useRef({ heat: '', mode: -1, index: -1 })
+  useLayoutEffect(() => {
+    if (last.current.heat !== h.id || last.current.mode !== mode) {
+      last.current = { heat: h.id, mode, index: -1 }
+      setBib('')
+    }
+    const previous = refs.current[last.current.index]
+    if (mode === 0 && previous) previous.focus()
+    else focusEmpty()
   }, [h.id, mode, writable])
   function enter(x: Rider, place: number | null) {
     if (place !== null && busy.includes(place) && h.places[x.id] !== place) {
@@ -84,17 +89,13 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
     }
     return enter(x, available[0])
   }
-  function confirmResult(tieOrder?: string[], reason?: string) {
+  function confirmResult() {
     if (!complete) {
       if (writable) notify('Заполните все места подряд с первого, без пропусков.', true)
       return
     }
-    if (h.tied && !tieOrder) {
-      notify('При равной сумме укажите порядок судейским решением.', true)
-      return
-    }
-    if (!save({ type: 'confirm', heat: h.id, tieOrder, reason })) return
-    const list = grid(confirmHeat(race, h.id, tieOrder))
+    if (!save({ type: 'confirm', heat: h.id })) return
+    const list = grid(confirmHeat(race, h.id))
     const target = [...list.slice(pos + 1), ...list.slice(0, pos)].find((x) => x.allowed && !x.confirmed)
     if (target) select(target.id)
     else if (list.some((x) => x.stage === 3)) go('Итоги')
@@ -116,7 +117,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
       .join('\n\n')
     if (confirm(text)) save({ type: 'reopen', heat: h.id, approved: true })
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     function keys(e: KeyboardEvent) {
       if (e.repeat || document.querySelector('dialog[open]')) return
       if (e.ctrlKey && e.key === 'Enter') {
@@ -188,6 +189,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
             <h3>{description}</h3>
             <span className={h.confirmed ? 'ok' : 'muted'}>
               {status(h)}
+              {h.tied ? (h.tieOrder ? ' · решение судьи' : ' · при равенстве решает мото 3') : ''}
               {h.sources.length && h.sources.length <= 2 ? '  /  ' + h.sources.join(' + ') : ''}
             </span>
           </div>
@@ -255,7 +257,15 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
               {race.version && <span>Статус</span>}
               <span>{h.moto ? 'Финиш' : 'Место'}</span>
             </div>
-            {h.riders.map((x, i) => {
+            {(race.version ? slots(h) : h.riders).map((x, i) => {
+              if (!x)
+                return (
+                  <div key={'empty-' + i} className="lane vacancy">
+                    <span>{pad(i + 1)}</span>
+                    <span>—</span>
+                    <span>Свободно</span>
+                  </div>
+                )
               const place = h.places[x.id]
               const clickable = mode === 2 && writable && !h.exits?.[x.id]
               return (
@@ -278,7 +288,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                   <span>
                     {h.moto ? (h.points?.[x.id] ?? '—') : (x.rating ?? '—')}
                     {h.moto === 3 && !h.exits?.[x.id] && h.ranking && (
-                      <b>{h.tied && !h.confirmed ? ' / ?' : ' / ' + (h.ranking.indexOf(x) + 1)}</b>
+                      <b>{' / ' + (h.ranking.indexOf(x) + 1)}</b>
                     )}
                   </span>
                   {race.version && (
@@ -337,7 +347,10 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                       placeholder="–"
                       inputMode="numeric"
                       autoComplete="off"
-                      onFocus={(e) => e.target.select()}
+                      onFocus={(e) => {
+                        last.current.index = i
+                        e.target.select()
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Enter') {
                           e.preventDefault()
@@ -401,14 +414,6 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                 h.stage === 3 && <button onClick={() => go('Итоги')}>Итоги</button>
               )}
             </>
-          ) : h.tied && h.ranking ? (
-            <Resolution
-              key={h.id + JSON.stringify(h.places)}
-              list={h.ranking}
-              description="Очки совпали. Перемещайте гонщиков только внутри одинаковой суммы. Подтверждение закрывает заезд."
-              badge={(x) => h.points![x.id] + ' очк.'}
-              apply={confirmResult}
-            />
           ) : writable ? (
             <button
               className="primary"
