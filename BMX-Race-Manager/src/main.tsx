@@ -2,6 +2,7 @@ import { Activity, memo, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Archive,
+  Trash2,
   ArrowRight,
   CalendarDays,
   Check,
@@ -24,7 +25,10 @@ import {
   X,
 } from 'lucide-react'
 import { newDemo as demo, newRace as blank } from './core/demo'
-import { Categories, Documents } from './ui/Tools'
+import { formats } from './core/model'
+import { hasChrono } from './core/chrono'
+import { Chrono } from './ui/Chrono'
+import { Categories, Documents, RaceType } from './ui/Tools'
 import { provisional } from './core/rules'
 import { grid } from './core/engine'
 import type { Snapshot, Race } from './core/model'
@@ -100,7 +104,13 @@ function App() {
           (Object.keys(h.places).length || Object.keys(h.exits ?? {}).length),
       ) ?? list.find((h) => h.allowed && !h.confirmed)
     setCurrent(next?.id ?? '')
-    go(!s.race.started ? 'Участники' : !next && list.some((h) => h.stage === 3) ? 'Итоги' : 'Заезды')
+    go(
+      !s.race.started
+        ? 'Участники'
+        : !next && (s.race.version || list.some((h) => h.stage === 3))
+          ? 'Итоги'
+          : 'Заезды',
+    )
   }
   function problem(e: unknown) {
     notify((e as Error).message || String(e), true)
@@ -210,12 +220,19 @@ function App() {
               {tabs.map(([p, Icon]) => (
                 <button
                   key={p}
-                  disabled={!r?.started && ['Заезды', 'Сетка', 'Итоги'].includes(p)}
+                  disabled={
+                    (!r?.started && ['Заезды', 'Сетка', 'Итоги'].includes(p)) ||
+                    (p === 'Сетка' && !!heats[0]?.times && heats.length === 1)
+                  }
                   className={p === page ? 'active' : ''}
-                  onClick={() => go(p)}
+                  onClick={() => {
+                    if (p === 'Заезды' && heat?.times && heat.confirmed && heats.length > 1)
+                      setCurrent('')
+                    go(p)
+                  }}
                 >
                   <Icon />
-                  {p}
+                  {p === 'Заезды' && heats[0]?.times && heats.length === 1 ? 'Хроно' : p}
                 </button>
               ))}
             </>
@@ -264,7 +281,11 @@ function App() {
           <strong title={r.name + ' · ' + r.venue + ' · ' + r.organizer}>{r.name}</strong>
           {!r.version && <span>{r.category} · 0.1</span>}
           <span>{dateText(r.date)}</span>
-          {(r.version ? provisional(r.size) : r.size < 64) && (
+          <span>
+            {formats[r.format]}
+            {r.qualification ? ' · с хроно' : ''}
+          </span>
+          {r.format === 'BMX Race 64' && (r.version ? provisional(r.size) : r.size < 64) && (
             <b className="warn">Предварительно · {r.size}</b>
           )}
           <Documents
@@ -355,20 +376,55 @@ function App() {
               {list.length ? (
                 <div className="panel">
                   {list.slice(0, page === 'Архив' ? undefined : 5).map((x) => (
-                    <button key={x.id} className="event" onClick={() => load(x.id)}>
-                      <span className="inline">
-                        <CalendarDays />
-                        {dateText(x.date)}
-                      </span>
-                      <strong>{x.name}</strong>
-                      <span>{x.category}</span>
-                      <span>
-                        {x.started
-                          ? x.done + ' из ' + x.total + ' заездов'
-                          : x.count + ' из ' + x.size + ' участников'}
-                      </span>
-                      <ChevronRight />
-                    </button>
+                    <div className="archiveRow" key={x.id}>
+                      <button className="event" onClick={() => load(x.id)}>
+                        <span className="inline">
+                          <CalendarDays />
+                          {dateText(x.date)}
+                        </span>
+                        <strong>
+                          {x.name} <small> · {formats[x.format ?? 'BMX Race 64']}</small>
+                        </strong>
+                        <span>{x.category}</span>
+                        <span>
+                          {x.started
+                            ? x.done + ' из ' + x.total + ' заездов'
+                            : x.count + ' из ' + x.size + ' участников'}
+                        </span>
+                        <ChevronRight />
+                      </button>
+                      {page === 'Архив' && (
+                        <button
+                          className="bare warn"
+                          title={'Удалить гонку · ' + x.category}
+                          onClick={() => {
+                            if (
+                              !confirm(
+                                'Удалить «' +
+                                  x.name +
+                                  '» · ' +
+                                  x.category +
+                                  ' · ' +
+                                  dateText(x.date) +
+                                  '?\nБудут удалены результаты и журнал только этой категории. Другие категории и файлы копий сохранятся. Отменить удаление нельзя.',
+                              )
+                            )
+                              return
+                            try {
+                              api.remove(x.id, x.revision)
+                              setParked({})
+                              setSnap(undefined)
+                              notify('Гонка удалена · ' + x.category)
+                            } catch (e) {
+                              problem(e)
+                            }
+                          }}
+                        >
+                          <Trash2 />
+                          Удалить
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               ) : (
@@ -402,9 +458,11 @@ function App() {
                 <hr />
                 <h2>Правила</h2>
                 <p>
-                  В 1/8 финала группы проводят три мото в одном составе. При равной сумме решает третье
-                  мото. Пара может стартовать по готовности. Финалы идут от последних мест к первым.
-                  Подтверждённые места защищены. Соревнования версии 0.1 открываются по прежним правилам.
+                  В «Классике» после трёх мото в следующий этап проходят первые четыре из каждой группы.
+                  В хроно побеждает участник с наименьшим временем круга. В гонке 64 в 1/8 финала группы
+                  проводят три мото в одном составе. При равной сумме решает третье мото. Пара может
+                  стартовать по готовности. Финалы идут от последних мест к первым. Подтверждённые места
+                  защищены. Соревнования версии 0.1 открываются по прежним правилам.
                 </p>
               </article>
             </section>
@@ -459,8 +517,11 @@ const RaceView = memo(
       heats.at(-1)!
     const controls: Controls = { ...handlers, race: r, heats, heat }
     if (page === 'Участники') return <Registration {...controls} />
-    if (page === 'Заезды') return <Console {...controls} />
-    if (page === 'Сетка') return <Bracket {...controls} />
+    if (page === 'Заезды' && heat.times) return <Chrono {...controls} />
+    const races = heats.filter((h) => !h.times)
+    if (page === 'Заезды') return <Console {...controls} heats={races} />
+    if (page === 'Сетка')
+      return <Bracket {...controls} heat={heat.times ? races[0] : heat} heats={races} />
     if (page === 'Итоги') return <Results {...controls} revision={snap.revision} />
     return (
       <>
@@ -522,7 +583,7 @@ function Create({ create, back }: { create: (r: Race) => void; back: () => void 
                 required
                 maxLength={150}
                 type={field === 'date' ? 'date' : field === 'size' ? 'number' : 'text'}
-                min={field === 'size' ? 8 : undefined}
+                min={field === 'size' ? (r.format === 'BMX Race 64' ? 8 : 1) : undefined}
                 max={field === 'size' ? 64 : undefined}
                 value={r[field] || ''}
                 onChange={(e) =>
@@ -534,24 +595,32 @@ function Create({ create, back }: { create: (r: Race) => void; back: () => void 
               />
             </label>
           ))}
-          <label>
-            Формат гонки
-            <select>
-              <option>BMX Race 64</option>
-            </select>
-          </label>
+          <RaceType value={r} onChange={(choice) => set({ ...r, ...choice })} />
         </div>
         <p>
-          От 8 до 64 гонщиков в каждой категории. Другие категории можно добавить после создания
-          соревнования.
+          От {r.format === 'BMX Race 64' ? 8 : 1} до 64 гонщиков. Тип гонки задаётся отдельно для каждой
+          категории.
         </p>
-        {r.size >= 33 && (
+        {hasChrono(r) && (
           <p>
-            В каждой группе 1/8 финала пройдут три мото с суммированием мест. При равенстве очков выше
-            будет тот, кто лучше финишировал в третьем мото.
+            Один круг на время.{' '}
+            {r.qualification
+              ? 'По результатам программа распределит гонщиков по заездам.'
+              : 'Побеждает гонщик с наименьшим временем.'}
           </p>
         )}
-        {provisional(r.size) && (
+        {r.format === 'classic' && (
+          <p>
+            Три мото в одном составе.{' '}
+            {r.size <= 8
+              ? 'Места по сумме очков.'
+              : 'Первые четыре из каждой группы проходят дальше. Остальные получают места без дополнительных стартов.'}
+          </p>
+        )}
+        {r.format === 'BMX Race 64' && r.size >= 33 && (
+          <p>В каждой группе 1/8 финала пройдут три мото. При равной сумме мест решает третье мото.</p>
+        )}
+        {r.format === 'BMX Race 64' && provisional(r.size) && (
           <p className="warn">
             Схема неполной нижней сетки предварительная. Проверьте её перед стартом.
           </p>

@@ -10,7 +10,7 @@ const start = async () =>
   electron.launch({
     executablePath: resolve(
       packed
-        ? 'release/0.3.0/win-unpacked/BMX Race Manager.exe'
+        ? 'release/0.4.0/win-unpacked/BMX Race Manager.exe'
         : 'node_modules/electron/dist/electron.exe',
     ),
     args: [...(packed ? [] : ['.']), '--user-data-dir=' + folder],
@@ -282,6 +282,115 @@ try {
   await round.selectOption({ label: 'Мото 2' })
   await page.locator('.queueItem').nth(1).click()
   assert.equal(await page.locator('.racer').count(), 7)
+  await page.getByTitle('На главную').click()
+  await page.setViewportSize({ width: 1366, height: 650 })
+  assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [1366, 650])
+  await click('Новое соревнование')
+  for (const [label, value] of [
+    ['Название', 'Кубок тест'],
+    ['Организатор', 'Тест'],
+    ['Категория', 'Старшие'],
+    ['Место проведения', 'Трек'],
+    ['Количество участников', '10'],
+  ])
+    await page.getByLabel(label, { exact: true }).fill(value)
+  await page.getByLabel('Тип гонки').selectOption('classic')
+  assert.equal(await page.locator('form').evaluate((form) => form.checkValidity()), false)
+  await page.getByLabel('Нужна хроно').selectOption('true')
+  await shot('classic-create')
+  assert.ok(
+    await page
+      .getByText('Перейти к регистрации')
+      .evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight + 1),
+  )
+  await click('Перейти к регистрации')
+  const roster = new Excel.Workbook()
+  roster
+    .addWorksheet('Участники')
+    .addRows([
+      ['ФИО', 'номер', 'место'],
+      ...Array.from({ length: 10 }, (_, i) => ['Спортсмен ' + i, String(200 + i), i + 1]),
+    ])
+  const file = {
+    name: 'test.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await roster.xlsx.writeBuffer()),
+  }
+  await activePanel.locator('input[type=file]').setInputFiles(file)
+  await click('Добавить участников (10)')
+  await click('Начать хроно')
+  await pdf('chrono')
+  for (let i = 0; i < 10; i++) {
+    const field = activePanel.getByLabel('Время № ' + (200 + i))
+    await field.fill(String(49 - i) + ',512')
+    await field.press('Enter')
+  }
+  await shot('chrono')
+  await click('Подтвердить и сформировать сетку')
+  assert.equal(await activePanel.locator('.number').first().innerText(), '209')
+  await pdf('start')
+  await page.getByText('Документ сохранён.').waitFor({ state: 'hidden' })
+  await shot('classic')
+  assert.ok(
+    await activePanel
+      .locator('.controls')
+      .evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight + 1),
+  )
+  assert.equal(await activePanel.locator('.racer span').first().innerText(), '8')
+  for (let i = 0; i < 6; i++) {
+    await activePanel.locator('.racer input').first().focus()
+    await page.keyboard.type('12345')
+    await page.keyboard.press('Control+Enter')
+  }
+  assert.equal(await activePanel.locator('.racer').count(), 8)
+  for (const [i, code] of ['DNF', 'DNF', 'DNF', 'DNS', 'DSQ'].entries())
+    await activePanel.locator('.racer select').nth(i).selectOption(code)
+  await activePanel.locator('.racer input').last().focus()
+  for (let i = 0; i < 3; i++)
+    await activePanel
+      .locator('.racer input')
+      .nth(i)
+      .fill(String(i + 1))
+  await page.keyboard.press('Control+Enter')
+  await click('Уточнить порядок')
+  await shot('decision')
+  assert.ok(
+    await page
+      .getByText('Подтвердить порядок и результат')
+      .evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight + 1),
+  )
+  await click('Подтвердить порядок и результат')
+  await activePanel.getByText('10 / 10', { exact: true }).waitFor()
+  await pdf('final')
+  await click('Экспорт в Excel')
+  await page.getByText('Протокол сохранён.').waitFor()
+  const classic = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
+  assert.equal(classic.worksheets[0].rowCount, 12)
+  await click('Категория')
+  await page.getByLabel('Название категории').fill('Отдельное хроно')
+  await page.getByLabel('Тип гонки').selectOption('chrono')
+  await click('Добавить категорию')
+  await activePanel.getByLabel('Всего').selectOption({ label: '10' })
+  await activePanel.locator('input[type=file]').setInputFiles(file)
+  await click('Добавить участников (10)')
+  await click('Начать хроно')
+  for (let i = 0; i < 10; i++) {
+    const field = activePanel.getByLabel('Время № ' + (200 + i))
+    await field.fill(i < 2 ? '39,5' : '4' + i + ',1')
+    await field.press('Enter')
+  }
+  await click('Уточнить порядок')
+  await page.locator('dialog[open]').getByText('Выше').nth(1).click()
+  await click('Подтвердить порядок и результат')
+  await activePanel.getByText('10 / 10', { exact: true }).waitFor()
+  assert.equal(await activePanel.locator('tbody tr:first-child td').nth(1).innerText(), '201')
+  await page.getByTitle('На главную').click()
+  await click('Архив')
+  await page.getByTitle('Удалить гонку · Отдельное хроно').click()
+  await page.getByText('Гонка удалена · Отдельное хроно').waitFor()
+  await page.locator('button.event').filter({ hasText: 'Старшие' }).click()
+  await activePanel.getByText('10 / 10', { exact: true }).waitFor()
+  assert.equal(await categories.count(), 1)
   assert.deepEqual(errors, [])
   console.log('Electron smoke OK', packed ? 'packaged' : 'development')
 } finally {

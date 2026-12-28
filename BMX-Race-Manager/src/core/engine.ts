@@ -1,5 +1,5 @@
 import { motoGrid, dropped } from './moto'
-import { check, unique, validateRiders, type Heat, type Race, type Rider } from './model'
+import { formats, check, unique, validateRiders, type Heat, type Race, type Rider } from './model'
 import { advances, codes, split, startCount } from './rules'
 
 export function seed(riders: Rider[]) {
@@ -24,7 +24,13 @@ function validate(r: Race) {
       Array.isArray(r.rules?.pairs),
     'Неверная структура соревнования.',
   )
-  check(/^[\w-]{1,64}$/.test(r.id) && r.format === 'BMX Race 64', 'Неизвестный формат.')
+  check(
+    /^[\w-]{1,64}$/.test(r.id) &&
+      Object.hasOwn(formats, r.format) &&
+      (r.version === 2 || r.format === 'BMX Race 64') &&
+      (r.format === 'classic' ? typeof r.qualification === 'boolean' : !r.qualification),
+    'Неизвестный формат или не выбран способ посева.',
+  )
   check(
     [r.name, r.category, r.organizer, r.venue, r.date].every(
       (x) => typeof x === 'string' && x.trim() && x.length <= 150,
@@ -155,7 +161,7 @@ export function affected(r: Race, id: string) {
 }
 export function enter(r: Race, id: string, rider: string, place: number | null) {
   const h = grid(r).find((h) => h.id === id)
-  check(h?.allowed && !h.confirmed, 'Ввод для этого заезда закрыт.')
+  check(h?.allowed && !h.confirmed && !h.times, 'Ввод для этого заезда закрыт.')
   check(
     h.riders.some((x) => x.id === rider),
     'Нет такого участника.',
@@ -164,13 +170,16 @@ export function enter(r: Race, id: string, rider: string, place: number | null) 
   const places = { ...h.places }
   if (place === null) delete places[rider]
   else places[rider] = place
-  const updated = { ...r, results: { ...r.results, [id]: { places, exits: h.exits, confirmed: false } } }
+  const updated = {
+    ...r,
+    results: { ...r.results, [id]: { places, exits: h.exits, confirmed: false } },
+  }
   grid(updated)
   return updated
 }
 export function confirmHeat(r: Race, id: string) {
   const h = grid(r).find((h) => h.id === id)
-  check(h?.allowed && !h.confirmed, 'Заезд закрыт или уже подтверждён.')
+  check(h?.allowed && !h.confirmed && !h.times, 'Заезд закрыт или уже подтверждён.')
   const updated = {
     ...r,
     results: { ...r.results, [id]: { places: h.places, exits: h.exits, confirmed: true } },

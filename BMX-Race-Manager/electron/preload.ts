@@ -8,6 +8,7 @@ function sync(channel: string, ...args: unknown[]) {
 }
 const bridge: Bridge = {
   list: () => sync('list'),
+  remove: (id, revision) => sync('remove', id, revision),
   directory: (id) => sync('directory', id),
   document: (id, revision, kind, format, heat) =>
     ipcRenderer.invoke('document', id, revision, kind, format, heat),

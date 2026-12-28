@@ -1,8 +1,10 @@
 import ExcelJS from 'exceljs'
+import { documentData, documentExcel } from './documents'
 import { protocol } from '../src/core/report'
 import type { Race } from '../src/core/model'
 import { stages } from '../src/core/rules'
 export function workbook(r: Race) {
+  if (r.format !== 'BMX Race 64') return documentExcel(documentData(r, 'final'))
   const report = protocol(r)
   const book = new ExcelJS.Workbook()
   const sh = book.addWorksheet(report.experimental ? 'Экспериментальный итог' : 'Итоговые места', {
@@ -49,7 +51,9 @@ export function workbook(r: Race) {
       c.fill = {
         type: 'pattern',
         pattern: 'solid',
-        fgColor: { argb: i === 4 ? 'FF162438' : i === 1 ? 'FFC2F552' : i % 2 ? 'FFF0F4F7' : 'FFFFFFFF' },
+        fgColor: {
+          argb: i === 4 ? 'FF162438' : i === 1 ? 'FFC2F552' : i % 2 ? 'FFF0F4F7' : 'FFFFFFFF',
+        },
       }
     })
   })

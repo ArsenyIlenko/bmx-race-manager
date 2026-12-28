@@ -1,6 +1,8 @@
 import ExcelJS from 'exceljs'
 import type { DocumentKind } from '../src/bridge'
-import { check, type Race } from '../src/core/model'
+import { formatTime } from '../src/core/chrono'
+import { classicLanes } from '../src/core/rules'
+import { formats, check, type Rider, type Race } from '../src/core/model'
 import { grid } from '../src/core/engine'
 import { round, provisional } from '../src/core/rules'
 import { slots } from '../src/core/moto'
@@ -9,6 +11,7 @@ import { protocol } from '../src/core/report'
 const titles = {
   list: 'Список участников',
   start: 'Стартовый протокол',
+  chrono: 'Стартовый протокол хроно',
   heat: 'Протокол заезда',
   final: 'Итоговый протокол',
 }
@@ -21,9 +24,11 @@ export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
     r.date.split('-').reverse().join('.'),
     r.name,
     r.category,
+    formats[r.format],
+    r.organizer,
     r.venue,
     r.judge,
-    r.version && provisional(r.size) ? 'Предварительная схема' : '',
+    r.version && r.format === 'BMX Race 64' && provisional(r.size) ? 'Предварительная схема' : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -36,6 +41,109 @@ export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
       meta,
       headers: ['Рейтинг', 'ФИО', 'Номер'],
       rows: r.riders.map((x) => [x.rating ?? '', x.name, x.bib]),
+    }
+  }
+  const h = heats.find((h) => h.id === id)
+  const timing = heats[0]?.times ? heats[0] : undefined
+  const details = [
+    'ФИО',
+    'Номер',
+    'Код UCI',
+    'Дата рожд.',
+    'Разряд',
+    'Субъект, город',
+    'Спортивная организация',
+  ]
+  const profile = (x: Rider | null): Row => [
+    x?.name ?? '',
+    x?.bib ?? '',
+    x?.uci ?? '',
+    x?.birth ?? '',
+    x?.rank ?? '',
+    x?.region ?? '',
+    x?.club ?? '',
+  ]
+  if (
+    kind === 'chrono' ||
+    (kind === 'start' && r.format === 'chrono') ||
+    (kind === 'heat' && h?.times)
+  ) {
+    check(timing, 'Сначала начните хроно.')
+    const result = kind === 'heat'
+    return {
+      kind,
+      title: result ? 'Результаты хроно' + (timing.confirmed ? '' : ' · Черновик') : titles.chrono,
+      meta,
+      headers: ['Старт', ...details, 'Время', 'Место'],
+      rows: timing.riders.map((x, i) => [
+        i + 1,
+        ...profile(x),
+        result ? (timing.exits?.[x.id] ?? formatTime(timing.times?.[x.id])) : '',
+        result ? (timing.places[x.id] ?? '') : '',
+      ]),
+    }
+  }
+  if (kind === 'start' && r.format === 'classic') {
+    const first = heats.filter((m) => m.moto === 1)
+    check(first.length, 'Подтвердите квалификацию или сформируйте сетку.')
+    return {
+      kind,
+      title,
+      meta,
+      headers: [
+        'Заезд',
+        ...details,
+        ...(timing ? ['Хроно'] : []),
+        'Дор. 1/2/3',
+        'М1',
+        'М2',
+        'М3',
+        '¼',
+        '½',
+        'Финал',
+      ],
+      rows: first.flatMap((m) =>
+        slots(m).map((x, i) => [
+          m.index + 1,
+          ...profile(x),
+          ...(timing ? [x ? formatTime(timing.times?.[x.id]) : ''] : []),
+          classicLanes[i].join(' / '),
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+        ]),
+      ),
+    }
+  }
+  if (kind === 'final' && r.format !== 'BMX Race 64') {
+    const classic = r.format === 'classic'
+    return {
+      kind,
+      title,
+      meta,
+      headers: [
+        'Место',
+        ...details,
+        ...(timing ? ['Время'] : []),
+        ...(classic ? ['Очки мото', 'Место в группе'] : []),
+        'Статус',
+      ],
+      rows: protocol(r).rows.map(({ place, rider, history }) => {
+        const moto = heats.find((m) => m.moto === 3 && m.ranking?.includes(rider))
+        const last = history.at(-1)?.place
+        return [
+          place,
+          ...profile(rider),
+          ...(timing ? [formatTime(timing.times?.[rider.id])] : []),
+          ...(classic
+            ? [moto?.points?.[rider.id] ?? '', moto ? moto.ranking!.indexOf(rider) + 1 : '']
+            : []),
+          typeof last === 'string' ? last : '',
+        ]
+      }),
     }
   }
   if (kind === 'final')
@@ -74,7 +182,6 @@ export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
       ),
     }
   }
-  const h = heats.find((h) => h.id === id)
   check(h?.ready && !h.skipped, 'Состав ещё не определён.')
   if (h.moto) {
     const series = heats.filter((m) => m.moto && m.index === h.index && m.moto <= h.moto!)
@@ -139,7 +246,16 @@ export function documentExcel(d: Doc) {
   sh.addRow(d.headers)
   sh.addRows(d.rows)
   d.headers.forEach((v, i) => {
-    sh.getColumn(i + 1).width = i === 1 ? 38 : i === 2 ? 18 : v === 'Путь по заездам' ? 75 : 13
+    sh.getColumn(i + 1).width =
+      i === 1
+        ? 38
+        : v === 'Путь по заездам'
+          ? 75
+          : v === 'Спортивная организация'
+            ? 35
+            : v.length <= 2
+              ? 6
+              : Math.max(14, v.length + 3)
   })
   sh.getColumn(3).numFmt = '@'
   sh.eachRow((row, i) => {
@@ -159,7 +275,9 @@ export function documentExcel(d: Doc) {
       c.fill = {
         type: 'pattern',
         pattern: 'solid',
-        fgColor: { argb: i === 2 ? 'FF142033' : i === 1 ? 'FFC4F76E' : i % 2 ? 'FFEDF2F6' : 'FFFFFFFF' },
+        fgColor: {
+          argb: i === 2 ? 'FF142033' : i === 1 ? 'FFC4F76E' : i % 2 ? 'FFEDF2F6' : 'FFFFFFFF',
+        },
       }
       c.border = { bottom: { style: 'thin', color: { argb: 'FFC9D2D9' } } }
     })
@@ -179,7 +297,7 @@ export function documentHtml(d: Doc) {
     groups.at(-1)!.push(row)
   }
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
- <style>@page{size:A4 portrait;margin:13mm}body{font:10pt Arial;color:#142033;margin:0}table{width:100%;border-collapse:collapse}th,td{border:1px solid #8794a2;padding:5px;text-align:center;overflow-wrap:anywhere}tbody,tr{break-inside:avoid}td:nth-child(2){text-align:left;width:30%}td:nth-child(3){font-weight:bold;font-size:11pt}th{background:#e5eaf1}thead tr:first-child th{border:0;background:white;text-align:left;padding:0 0 12px;font-weight:400}h1{font-size:17pt;margin:0 0 6px}tbody:nth-child(odd){background:#f2f5f8}</style></head>
+ <style>@page{size:A4 ${d.headers.length > 8 ? 'landscape' : 'portrait'};margin:10mm}body{font:${d.headers.length > 8 ? '8' : '10'}pt Arial;color:#142033;margin:0}table{width:100%;border-collapse:collapse}th,td{border:1px solid #8794a2;padding:5px;text-align:center;overflow-wrap:anywhere}tbody,tr{break-inside:avoid}td:nth-child(2){text-align:left;width:${d.headers.length > 8 ? '19' : '30'}%}td:nth-child(8){${d.headers.length > 8 ? 'width:16%' : ''}}td:nth-child(3){font-weight:bold;font-size:11pt}th{background:#e5eaf1}thead tr:first-child th{border:0;background:white;text-align:left;padding:0 0 12px;font-weight:400}h1{font-size:17pt;margin:0 0 6px}tbody:nth-child(odd){background:#f2f5f8}</style></head>
  <body><table><thead><tr><th colspan="${d.headers.length}"><h1>${escapeText(d.title)}</h1>${escapeText(d.meta)}</th></tr><tr>${d.headers.map((s) => '<th>' + escapeText(s) + '</th>').join('')}</tr></thead>
- ${groups.map((g) => '<tbody>' + g.map((row) => '<tr>' + row.map((v) => '<td>' + escapeText(v) + '</td>').join('') + '</tr>').join('') + '</tbody>').join('')}</table></body></html>`
+ ${groups.map((g) => '<tbody>' + g.map((row) => '<tr>' + row.map((v) => '<td>' + escapeText(v) + '</td>').join('') + '</tr>').join('') + '</tbody>').join('')}</table>${d.headers.length > 8 ? '<p style="display:flex;justify-content:space-between;break-inside:avoid;padding-top:12px"><span>Главный судья ______________</span><span>Главный секретарь ______________</span><span>Судья на финише ______________</span></p>' : ''}</body></html>`
 }

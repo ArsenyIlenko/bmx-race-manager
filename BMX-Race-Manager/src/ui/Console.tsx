@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { grid, dependents, status } from '../core/engine'
 import type { Rider, Heat } from '../core/model'
-import { round } from '../core/rules'
+import { round, classicLanes } from '../core/rules'
 import { finished, complete as validFinish, finishers, slots } from '../core/moto'
 import { confirmHeat } from '../core/engine'
 import type { Exit } from '../core/model'
@@ -38,6 +38,10 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
   }>()
   const field = useRef<HTMLInputElement>(null)
   const pos = heats.indexOf(h)
+  const origin =
+    race.format === 'classic' && h.moto
+      ? heats.find((m) => m.moto === 1 && m.index === h.index)
+      : undefined
   const same = heats.filter((x) => round(x) === round(h))
   const rounds = Array.from(new Set(heats.map(round)))
   const done = heats.filter(finished).length
@@ -51,7 +55,8 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
     heats.find((x) => x.allowed && !x.confirmed && x !== h)
   const complete = writable && validFinish(h)
   function focusEmpty() {
-    if (mode === 0) refs.current[h.riders.findIndex((x) => !h.places[x.id] && !h.exits?.[x.id])]?.focus()
+    if (mode === 0)
+      refs.current[h.riders.findIndex((x) => !h.places[x.id] && !h.exits?.[x.id])]?.focus()
     if (mode === 1) field.current?.focus()
   }
   const last = useRef({ heat: '', mode: -1, index: -1 })
@@ -95,10 +100,12 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
       return
     }
     if (!save({ type: 'confirm', heat: h.id })) return
-    const list = grid(confirmHeat(race, h.id))
-    const target = [...list.slice(pos + 1), ...list.slice(0, pos)].find((x) => x.allowed && !x.confirmed)
+    const list = grid(confirmHeat(race, h.id)).filter((x) => !x.times)
+    const target = [...list.slice(pos + 1), ...list.slice(0, pos)].find(
+      (x) => x.allowed && !x.confirmed,
+    )
     if (target) select(target.id)
-    else if (list.some((x) => x.stage === 3)) go('Итоги')
+    else if (race.version || list.some((x) => x.stage === 3)) go('Итоги')
     else notify('Стартовый этап завершён.')
   }
   function fix() {
@@ -106,7 +113,9 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
     const filled = deps.filter((d) => race.results[d.id])
     const text = [
       'Открыть ' + h.id + ' для исправления? Его места останутся в черновике.',
-      deps.length ? 'Зависимые заезды будут пересчитаны: ' + deps.map((d) => d.id).join(', ') + '.' : '',
+      deps.length
+        ? 'Зависимые заезды будут пересчитаны: ' + deps.map((d) => d.id).join(', ') + '.'
+        : '',
       filled.length
         ? 'ВНИМАНИЕ! Будут сняты результаты и черновики: ' +
           filled.map((d) => d.id).join(', ') +
@@ -136,7 +145,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
   const description =
     h.stage === 0
       ? h.moto
-        ? '1/8 финала · Мото ' + h.moto + ' из 3'
+        ? (race.format === 'classic' ? 'Классик · Мото ' : '1/8 финала · Мото ') + h.moto + ' из 3'
         : 'Стартовый этап'
       : (h.stage === 3 ? 'Финал' : h.stage === 2 ? 'Полуфинал' : 'Четвертьфинал') +
         ' • места ' +
@@ -194,6 +203,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
             </span>
           </div>
           <div className="spacer" />
+          {race.qualification && <button onClick={() => select('Х')}>Хроно</button>}
           <button
             title="Предыдущий заезд (Alt + ←)"
             disabled={!pos}
@@ -250,7 +260,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
         ) : h.ready ? (
           <div className={race.version ? 'races panel v2' : 'races panel'}>
             <div className="lane captions">
-              <span title="Очерёдность выбора дорожки">Выбор</span>
+              <span>{origin ? 'Дорожка' : 'Выбор'}</span>
               <span>Номер</span>
               <span>Спортсмен</span>
               <span>{h.moto === 3 ? 'Очки / итог' : h.moto ? 'Σ очков' : 'Рейтинг'}</span>
@@ -261,7 +271,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
               if (!x)
                 return (
                   <div key={'empty-' + i} className="lane vacancy">
-                    <span>{pad(i + 1)}</span>
+                    <span>{origin ? '—' : pad(i + 1)}</span>
                     <span>—</span>
                     <span>Свободно</span>
                   </div>
@@ -282,7 +292,9 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                     }
                   }}
                 >
-                  <span>{pad(i + 1)}</span>
+                  <span>
+                    {origin ? classicLanes[origin.riders.indexOf(x)][h.moto! - 1] : pad(i + 1)}
+                  </span>
                   <b className={'number ' + (x.bib.length > 6 ? 'long' : '')}>{x.bib}</b>
                   <strong title={x.name}>{x.name}</strong>
                   <span>
@@ -411,7 +423,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                   <ArrowRight />
                 </button>
               ) : (
-                h.stage === 3 && <button onClick={() => go('Итоги')}>Итоги</button>
+                (race.version || h.stage === 3) && <button onClick={() => go('Итоги')}>Итоги</button>
               )}
             </>
           ) : writable ? (

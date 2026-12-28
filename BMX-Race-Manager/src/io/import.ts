@@ -8,6 +8,7 @@ function display(cell: ExcelJS.Cell) {
     v = cell.result
     if (v == null) return '#НЕТ ЗНАЧЕНИЯ'
   }
+  if (v instanceof Date) return v.toISOString().slice(0, 10).split('-').reverse().join('.')
   if (typeof v === 'number' && /^0+$/.test(cell.numFmt))
     return String(v).padStart(Math.min(32, cell.numFmt.length), '0')
   if (v && typeof v === 'object') {
@@ -27,7 +28,7 @@ export async function readSheets(bytes: ArrayBuffer): Promise<Sheet[]> {
   const book = new Excel.Workbook()
   await book.xlsx.load(bytes)
   check(book.worksheets.length, 'Книга не содержит листов.')
-  return book.worksheets.map((sh) => {
+  return book.worksheets.flatMap((sh) => {
     check(
       sh.rowCount <= 10000 && sh.columnCount <= 256 && sh.rowCount * sh.columnCount <= 300000,
       'Лист слишком большой. Скопируйте список в отдельную книгу.',
@@ -58,11 +59,35 @@ export async function readSheets(bytes: ArrayBuffer): Promise<Sheet[]> {
         }
         row.push(i === 1 ? 'Рейтинг' : rating)
       })
-    return {
-      name: sh.name,
-      green,
-      rows,
-    }
+    // В официальной стартовой книге на одном листе может быть несколько списков.
+    const headers = rows.flatMap((row, i) =>
+      /^(место|№ п\/п)$/i.test(row[0]) &&
+      /^номер$/i.test(row[1]) &&
+      /^код UCI$/i.test(row[2]) &&
+      /^фамилия/i.test(row[3])
+        ? [i]
+        : [],
+    )
+    if (headers.length)
+      return headers.map((header, i) => {
+        const section = rows
+          .slice(header + 1, headers[i + 1])
+          .filter(
+            (row) =>
+              /^(\d+|НС|НФ|ДСК|DNS|DNF|DSQ)$/i.test(row[0]) &&
+              (row[1] || row[3]) &&
+              !(row[1].startsWith('#') && row[3].startsWith('#')),
+          )
+        return {
+          name:
+            headers.length === 1
+              ? sh.name
+              : sh.name + ' · ' + (i + 1) + ' · ' + (rows[header - 1]?.[0] ?? ''),
+          green,
+          rows: [rows[header], ...section],
+        }
+      })
+    return [{ name: sh.name, green, rows }]
   })
 }
 export function guess(rows: string[][]): Mapping {
@@ -86,12 +111,20 @@ export function preview(sheet: Sheet, m: Mapping, existing: Rider[], limit: numb
     m.bib >= 0 && m.name >= 0 && new Set([m.bib, m.name, m.rating]).size === 3,
     'Выберите разные столбцы для ФИО, номера и рейтинга.',
   )
+  const headings = sheet.rows[m.header - 1] ?? []
+  const extras = {
+    uci: /^(код UCI|UCI ID|UCI)$/i,
+    birth: /^дата( рожд|$)/i,
+    rank: /^разряд/i,
+    region: /^(субъект|регион)/i,
+    club: /^(спортивная организация|принадлежность|клуб)/i,
+  }
   const riders: Rider[] = []
   const errors: string[] = []
   let skipped = 0
   sheet.rows.slice(m.header).forEach((row, i) => {
     const name = row[m.name] ?? '',
-      bib = row[m.bib] ?? '',
+      bib = (row[m.bib] ?? '').replace(/^(\d+)\s+([а-яёa-z])$/i, '$1$2'),
       raw = row[m.rating] ?? ''
     if (!name && !bib) {
       if (raw) skipped++
@@ -100,7 +133,13 @@ export function preview(sheet: Sheet, m: Mapping, existing: Rider[], limit: numb
     const rider = {
       name,
       bib,
-      rating: !raw || /^не участвовал[а]?$/i.test(raw) ? null : Number(raw),
+      ...Object.fromEntries(
+        Object.entries(extras).flatMap(([field, pattern]) => {
+          const value = row[headings.findIndex((title) => pattern.test(title))]
+          return value && value !== '0' && !value.startsWith('#') ? [[field, value]] : []
+        }),
+      ),
+      rating: !raw || /^(не участвовал[а]?|НС|НФ|ДСК|DNS|DNF|DSQ)$/i.test(raw) ? null : Number(raw),
       id: crypto.randomUUID(),
     }
     try {

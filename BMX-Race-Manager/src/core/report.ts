@@ -16,6 +16,21 @@ export function standings(r: Race) {
     const ranked = finals.flatMap((h) =>
       orderByHeat(h).map((rider, i) => ({ rider, place: h.range[0] + i })),
     )
+    if (r.format === 'chrono' && closed)
+      ranked.push(...orderByHeat(heats[0]).map((rider, i) => ({ rider, place: i + 1 })))
+    if (r.format === 'classic') {
+      const motos = heats.filter((h) => h.moto === 3)
+      if (motos.length && motos.every(finished)) {
+        const cut = motos.length === 1 ? 0 : 4
+        const lower = motos.flatMap((h) =>
+          orderByHeat(h)
+            .map((rider, i) => ({ rider, position: i, points: h.points![rider.id], group: h.index }))
+            .slice(cut),
+        )
+        lower.sort((a, b) => a.position - b.position || a.points - b.points || a.group - b.group)
+        ranked.push(...lower.map(({ rider }, i) => ({ rider, place: cut * motos.length + i + 1 })))
+      }
+    }
     if (closed && !tail.pending) ranked.push(...tail.list.map((rider) => ({ rider, place: 0 })))
     if (closed && !tail.pending)
       check(
@@ -44,14 +59,14 @@ export function standings(r: Race) {
 }
 export function protocol(r: Race) {
   const rows = standings(r)
-  check(rows.length === r.size, 'Экспорт доступен после подтверждения всех финалов.')
+  check(rows.length === r.size, 'Сначала завершите заезды и подтвердите порядок выбывших.')
   return {
     name: r.name,
     date: r.date,
     category: r.category,
     venue: r.venue,
     organizer: r.organizer,
-    experimental: r.version ? provisional(r.size) : r.size !== 64,
+    experimental: r.format === 'BMX Race 64' && (r.version ? provisional(r.size) : r.size !== 64),
     rows,
   }
 }

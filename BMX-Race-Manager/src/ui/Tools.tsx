@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, type ReactNode } from 'react'
 import { FileText, Users, Plus, Printer, X, ArrowRightLeft } from 'lucide-react'
 import type { DocumentKind, Output } from '../bridge'
 import type { Race, Rider, Heat } from '../core/model'
+import { formats } from '../core/model'
 import { newRace } from '../core/demo'
 import { lineups, dropped, finished } from '../core/moto'
 import { standings } from '../core/report'
@@ -42,6 +43,44 @@ export function Popup({
     </>
   )
 }
+type Choice = Pick<Race, 'format' | 'qualification'>
+export function RaceType({ value, onChange }: { value: Choice; onChange: (choice: Choice) => void }) {
+  return (
+    <>
+      <label>
+        Тип гонки
+        <select
+          value={value.format}
+          onChange={(e) =>
+            onChange({ format: e.target.value as Race['format'], qualification: undefined })
+          }
+        >
+          {Object.entries(formats).map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {value.format === 'classic' && (
+        <label>
+          Нужна хроно-квалификация?
+          <select
+            required
+            value={value.qualification === undefined ? '' : String(value.qualification)}
+            onChange={(e) => onChange({ format: 'classic', qualification: e.target.value === 'true' })}
+          >
+            <option value="" disabled>
+              Выберите способ посева
+            </option>
+            <option value="false">Нет, по рейтингу прошлой гонки</option>
+            <option value="true">Да, по времени круга</option>
+          </select>
+        </label>
+      )}
+    </>
+  )
+}
 export function Categories({
   race: r,
   load,
@@ -51,6 +90,7 @@ export function Categories({
   load: (id: string) => void
   create: (r: Race) => void
 }) {
+  const [choice, choose] = useState<Choice>({ format: r.format })
   const [category, set] = useState('')
   const peers = window.bmx
     .list()
@@ -132,6 +172,7 @@ export function Categories({
               close()
               create({
                 ...newRace(),
+                ...choice,
                 eventId: r.eventId,
                 judge: r.judge,
                 date: r.date,
@@ -142,6 +183,7 @@ export function Categories({
                 demo: r.demo,
               })
               set('')
+              choose({ format: r.format })
             }}
           >
             <p>Участники и результаты ведутся отдельно. Число участников задаётся при регистрации.</p>
@@ -149,6 +191,7 @@ export function Categories({
               Название категории
               <input required maxLength={150} value={category} onChange={(e) => set(e.target.value)} />
             </label>
+            <RaceType value={choice} onChange={choose} />
             <button
               className="primary"
               disabled={
@@ -188,11 +231,13 @@ export function Documents({
   const valid =
     kind === 'list'
       ? race.riders.length > 0
-      : kind === 'start'
-        ? race.started
-        : kind === 'heat'
-          ? !!selected
-          : final
+      : kind === 'chrono'
+        ? !!heats[0]?.times
+        : kind === 'start'
+          ? race.started && (!race.qualification || heats.length > 1)
+          : kind === 'heat'
+            ? !!selected
+            : final
   async function output(format: Output, close: () => void) {
     try {
       wait(true)
@@ -230,7 +275,10 @@ export function Documents({
               }}
             >
               <option value="list">Список участников</option>
-              <option value="start">Стартовый протокол</option>
+              {race.qualification && <option value="chrono">Стартовый протокол хроно</option>}
+              <option value="start">
+                {race.qualification ? 'Стартовый протокол «Классик»' : 'Стартовый протокол'}
+              </option>
               <option value="heat">Протокол заезда</option>
               <option value="final">Итоговый протокол</option>
             </select>
@@ -241,7 +289,7 @@ export function Documents({
               <select value={selected?.id ?? ''} onChange={(e) => choose(e.target.value)}>
                 {options.map((x) => (
                   <option value={x.id} key={x.id}>
-                    {x.id} · {x.confirmed ? 'Подтверждён' : 'Черновик'}
+                    {x.times ? 'Хроно' : x.id} · {x.confirmed ? 'Подтверждён' : 'Черновик'}
                   </option>
                 ))}
               </select>
@@ -251,7 +299,9 @@ export function Documents({
             <p>
               {kind === 'final'
                 ? 'Сначала завершите гонку и определите все места.'
-                : 'Сначала заполните список и сформируйте сетку.'}
+                : kind === 'start' && race.qualification
+                  ? 'Сначала подтвердите хроно-квалификацию.'
+                  : 'Сначала заполните список и сформируйте сетку.'}
             </p>
           )}
           {error && <p className="warn">{error}</p>}
@@ -302,7 +352,11 @@ export function Directory({
     >
       {(close) => (
         <div className="dialogBody">
-          <input placeholder="Найти по ФИО или номеру" value={q} onChange={(e) => set(e.target.value)} />
+          <input
+            placeholder="Найти по ФИО или номеру"
+            value={q}
+            onChange={(e) => set(e.target.value)}
+          />
           <small>
             Рейтинг берётся из последнего завершённого старта в одноимённой категории. Проверьте номера
             перед добавлением.
@@ -349,7 +403,7 @@ export function Changes({ race: r, save }: Pick<Controls, 'race' | 'save'>) {
   const [chosen, select] = useState(-1)
   const group = groups[chosen]?.length < 8 ? chosen : groups.findIndex((g) => g.length < 8)
   const [a, first] = useState(r.riders[0].id),
-    [b, second] = useState(r.riders[1].id)
+    [b, second] = useState(r.riders[1]?.id ?? r.riders[0].id)
   const [reason, set] = useState('')
   const options = groups.flatMap((g, i) =>
     g.map((x) => (
@@ -360,43 +414,45 @@ export function Changes({ race: r, save }: Pick<Controls, 'race' | 'save'>) {
   )
   return (
     <>
-      <Popup
-        button={
-          <>
-            <ArrowRightLeft />
-            Обмен
-          </>
-        }
-        title="Обмен местами в посеве"
-      >
-        {(close) => (
-          <div className="dialogBody">
-            <select value={a} onChange={(e) => first(e.target.value)}>
-              {options}
-            </select>
-            <select value={b} onChange={(e) => second(e.target.value)}>
-              {options}
-            </select>
-            <input
-              placeholder="Причина изменения"
-              maxLength={120}
-              value={reason}
-              onChange={(e) => set(e.target.value)}
-            />
-            <button
-              className="primary"
-              disabled={a === b || !reason.trim()}
-              onClick={() => {
-                close()
-                save({ type: 'swap', a, b, reason })
-                set('')
-              }}
-            >
-              Обменять
-            </button>
-          </div>
-        )}
-      </Popup>
+      {r.size > 1 && (
+        <Popup
+          button={
+            <>
+              <ArrowRightLeft />
+              Обмен
+            </>
+          }
+          title="Обмен местами в посеве"
+        >
+          {(close) => (
+            <div className="dialogBody">
+              <select value={a} onChange={(e) => first(e.target.value)}>
+                {options}
+              </select>
+              <select value={b} onChange={(e) => second(e.target.value)}>
+                {options}
+              </select>
+              <input
+                placeholder="Причина изменения"
+                maxLength={120}
+                value={reason}
+                onChange={(e) => set(e.target.value)}
+              />
+              <button
+                className="primary"
+                disabled={a === b || !reason.trim()}
+                onClick={() => {
+                  close()
+                  save({ type: 'swap', a, b, reason })
+                  set('')
+                }}
+              >
+                Обменять
+              </button>
+            </div>
+          )}
+        </Popup>
+      )}
       {groups.some((g) => g.length < 8) && (
         <Popup
           title="Дозаявка без изменения сетки"
@@ -461,12 +517,14 @@ export function Resolution({
   list,
   description,
   badge,
+  canSwap,
   apply,
 }: {
   list: Rider[]
   description: string
   badge: (x: Rider) => string
-  apply: (ids: string[], reason: string) => void
+  canSwap: (a: Rider, b: Rider) => boolean
+  apply: (ids: string[], reason: string) => boolean
 }) {
   const [ids, set] = useState(list.map((x) => x.id))
   const [reason, write] = useState('')
@@ -488,7 +546,16 @@ export function Resolution({
                   {i + 1}. <b>{x.bib}</b> {x.name}
                   <div className="spacer" />
                   {badge(x)}
-                  <button disabled={!i} onClick={() => move(i)}>
+                  <button
+                    disabled={
+                      !i ||
+                      !canSwap(
+                        x,
+                        list.find((y) => y.id === ids[i - 1])!,
+                      )
+                    }
+                    onClick={() => move(i)}
+                  >
                     Выше
                   </button>
                 </div>
@@ -496,17 +563,15 @@ export function Resolution({
             })}
           </div>
           <input
-            placeholder="Основание решения"
+            placeholder="Основание решения (необязательно)"
             maxLength={150}
             value={reason}
             onChange={(e) => write(e.target.value)}
           />
           <button
             className="primary"
-            disabled={!reason.trim()}
             onClick={() => {
-              close()
-              apply(ids, reason)
+              if (apply(ids, reason)) close()
             }}
           >
             Подтвердить порядок и результат
@@ -524,6 +589,7 @@ export function Tail({ race, heats, save }: Pick<Controls, 'race' | 'heats' | 's
       <span>Нужно решение о порядке выбывших. Итоговый протокол пока закрыт.</span>
       <Resolution
         list={tail.list}
+        canSwap={tail.canSwap}
         description="Сохраните DNF перед DNS и порядок по исходному рейтингу внутри статуса. Для DSQ и равенства рейтингов укажите решение судьи."
         badge={(x) => tail.codes.get(x.id)! + ' · ' + (x.rating ?? '—')}
         apply={(order, reason) => save({ type: 'tail', order, reason })}

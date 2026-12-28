@@ -1,3 +1,4 @@
+import { formatTime, hasChrono } from './chrono'
 import { lineups, finished } from './moto'
 import type { Exit } from './model'
 import { check, type Race, type Rider } from './model'
@@ -6,6 +7,8 @@ export type Action =
   | { type: 'list'; riders: Rider[] }
   | { type: 'size'; size: number }
   | { type: 'start' }
+  | { type: 'time'; rider: string; ms: number | null; status?: Exit }
+  | { type: 'finishChrono'; order: string[]; reason?: string }
   | {
       type: 'enter'
       heat: string
@@ -23,14 +26,53 @@ export type Action =
     }
   | { type: 'swap'; a: string; b: string; reason: string }
   | { type: 'late'; group: number; rider: Rider }
-  | { type: 'tail'; order: string[]; reason: string }
+  | { type: 'tail'; order: string[]; reason?: string }
   | { type: 'reopen'; heat: string; approved: boolean }
 export function change(r: Race, a: Action): [Race, string] {
   switch (a.type) {
+    case 'time': {
+      const h = grid(r)[0]
+      const x = h?.riders.find((x) => x.id === a.rider)
+      check(h?.times && !h.confirmed && x, 'Ввод времени закрыт.')
+      const times = { ...h.times },
+        exits = { ...h.exits }
+      if (a.ms === null) delete times[x.id]
+      else times[x.id] = a.ms
+      if (a.status) exits[x.id] = a.status
+      else delete exits[x.id]
+      const next = {
+        ...r,
+        results: { ...r.results, [h.id]: { places: {}, confirmed: false, times, exits } },
+      }
+      grid(next)
+      return [next, 'Хроно · № ' + x.bib + ' · ' + (a.status ?? (a.ms ? formatTime(a.ms) : 'сброс'))]
+    }
+    case 'finishChrono': {
+      const h = grid(r)[0]
+      check(h?.times && !h.confirmed && Array.isArray(a.order), 'Проверьте результаты хроно.')
+      const next = {
+        ...r,
+        results: {
+          ...r.results,
+          [h.id]: {
+            ...r.results[h.id],
+            confirmed: true,
+            tieOrder: a.order,
+          },
+        },
+      }
+      grid(next)
+      return [
+        next,
+        'Хроно · подтверждение · ' +
+          a.order.map((id) => r.riders.find((x) => x.id === id)!.bib).join(', ') +
+          (a.reason?.trim() ? ' · ' + a.reason.trim() : ''),
+      ]
+    }
     case 'late':
     case 'swap': {
       check(
-        r.version === 2 && r.started && !Object.keys(r.results).length,
+        r.version === 2 && !hasChrono(r) && r.started && !Object.keys(r.results).length,
         'Посев меняется только до ввода результатов.',
       )
       const groups = lineups(r).map((g) => g.map((x) => x.id))
@@ -61,7 +103,7 @@ export function change(r: Race, a: Action): [Race, string] {
       const h = grid(r).find((h) => h.id === a.heat)
       const x = h?.riders.find((x) => x.id === a.rider)
       check(
-        r.version === 2 && h?.allowed && !h.confirmed && x && a.reason.trim(),
+        r.version === 2 && h?.allowed && !h.times && !h.confirmed && x && a.reason.trim(),
         'Проверьте участника и основание решения.',
       )
       check(!h.places[x.id], 'Сначала очистите место у этого спортсмена.')
@@ -79,9 +121,13 @@ export function change(r: Race, a: Action): [Race, string] {
         h.id + ' · № ' + x.bib + ' · ' + (a.value ?? 'снят статус') + ' · ' + a.reason,
       ]
     }
-    case 'tail':
-      check(r.version === 2 && !r.exitOrder && a.reason.trim(), 'Требуется основание решения.')
-      return [{ ...r, exitOrder: a.order }, 'Порядок выбывших · ' + a.reason]
+    case 'tail': {
+      check(r.version === 2 && !r.exitOrder && Array.isArray(a.order), 'Проверьте решение судьи.')
+      const next = { ...r, exitOrder: a.order }
+      grid(next)
+      const bibs = a.order.map((id) => r.riders.find((x) => x.id === id)!.bib)
+      return [next, ['Порядок выбывших', bibs.join(', '), a.reason?.trim()].filter(Boolean).join(' · ')]
+    }
     case 'list':
       check(!r.started, 'Список закрыт.')
       return [{ ...r, riders: a.riders }, 'Список участников · ' + a.riders.length]
@@ -90,7 +136,7 @@ export function change(r: Race, a: Action): [Race, string] {
       return [{ ...r, size: a.size }, 'Число участников · ' + a.size]
     case 'start':
       check(!r.started, 'Гонка уже началась.')
-      return [{ ...r, started: true }, 'Сформирована сетка']
+      return [{ ...r, started: true }, hasChrono(r) ? 'Открыт ввод времени' : 'Сформирована сетка']
     case 'enter': {
       const old = r.results[a.heat]?.places[a.rider]
       const correcting = r.version === 2 && old !== undefined && old !== a.place
@@ -119,9 +165,10 @@ export function change(r: Race, a: Action): [Race, string] {
   }
 }
 export function summary(r: Race) {
-  const heats = grid(r)
+  const heats = grid(r).filter((h) => !(r.qualification && h.times && h.confirmed))
   return {
     id: r.id,
+    format: r.format,
     eventId: r.eventId,
     name: r.name,
     date: r.date,

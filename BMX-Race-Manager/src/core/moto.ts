@@ -1,4 +1,5 @@
 import { check, unique, type Heat, type Race, type Rider, type Exit } from './model'
+import { chronoHeat, hasChrono } from './chrono'
 import { codes, standard, startCount, round } from './rules'
 
 export function compareSeed(a: Rider, b: Rider) {
@@ -11,7 +12,8 @@ export function lineups(r: Race) {
   const count = startCount(r.size)
   const groups: Rider[][] = Array.from({ length: count }, () => [])
   if (!r.groups) {
-    ;[...r.riders].sort(compareSeed).forEach((x, i) => groups[i % count].push(x))
+    const seeded = r.qualification ? chronoHeat(r).ranking! : [...r.riders].sort(compareSeed)
+    seeded.forEach((x, i) => groups[i % count].push(x))
     return groups
   }
   const byId = new Map(r.riders.map((x) => [x.id, x]))
@@ -106,23 +108,35 @@ function score(h: Heat, previous?: Heat) {
 type Node = { h: Heat; capacity: number }
 export function motoGrid(r: Race): Heat[] {
   check(
-    r.size >= 8 &&
+    r.size >= (r.format === 'BMX Race 64' ? 8 : 1) &&
       r.judge?.trim() &&
       r.judge.length <= 100 &&
       r.eventId &&
       /^[\w-]{1,64}$/.test(r.eventId),
-    'Укажите судью и от 8 до 64 участников.',
+    'Укажите судью и допустимое количество участников.',
   )
   check(
     JSON.stringify(r.rules.pairs) === JSON.stringify(standard.pairs) && r.rules.early,
-    'В версии 0.2 действуют фиксированные пары и допуск по готовности.',
+    'Для этой гонки действуют фиксированные пары и допуск по готовности.',
   )
   if (!r.started) {
     check(!Object.keys(r.results).length && !r.groups && !r.exitOrder, 'Есть результаты до посева.')
     return []
   }
-  const groups = lineups(r)
   const all: Heat[] = []
+  if (hasChrono(r)) {
+    const chrono = chronoHeat(r)
+    all.push(chrono)
+    if (r.format === 'chrono' || !chrono.confirmed) {
+      check(
+        Object.keys(r.results).every((k) => k === chrono.id),
+        'Лишние заезды в хроно.',
+      )
+      return all
+    }
+  }
+  const classic = r.format === 'classic'
+  const groups = lineups(r)
   const counters = [0, 0, 0, 0]
   function add(
     stage: number,
@@ -160,7 +174,7 @@ export function motoGrid(r: Race): Heat[] {
     return { h, capacity }
   }
   // Каждый раунд мото зависит только от предыдущего старта той же группы.
-  const initial = 3 - Math.log2(groups.length)
+  const initial = classic ? 0 : 3 - Math.log2(groups.length)
   let roots = groups.map((g, i) =>
     add(initial, [1, r.size], g.length, g, [], initial === 0 ? 1 : undefined, i),
   )
@@ -172,6 +186,7 @@ export function motoGrid(r: Race): Heat[] {
     if (nodes.length < 2) return
     const half = nodes.length / 2
     for (const low of [false, true]) {
+      if (low && classic && nodes === roots) break
       const available = (p: Node) => (low ? Math.max(0, p.capacity - 4) : Math.min(4, p.capacity))
       const width = nodes.reduce((n, p) => n + available(p), 0)
       if (!width) continue
@@ -186,7 +201,13 @@ export function motoGrid(r: Race): Heat[] {
       else {
         const pairs = nodes.slice(0, half).map((a, i) => [a, nodes[i + half]])
         const children = pairs.map((pair) =>
-          add(nodes[0].h.stage + 1, band, available(pair[0]) + available(pair[1]), combine(pair), pair),
+          add(
+            4 - Math.log2(nodes.length),
+            band,
+            available(pair[0]) + available(pair[1]),
+            combine(pair),
+            pair,
+          ),
         )
         advance(children, first)
       }
@@ -208,7 +229,10 @@ export function motoGrid(r: Race): Heat[] {
   // Нумерация сетки сохраняется, в очереди нижняя ветка раньше верхней.
   return all.sort(
     (a, b) =>
-      a.stage - b.stage || (a.moto ?? 0) - (b.moto ?? 0) || b.range[0] - a.range[0] || a.index - b.index,
+      a.stage - b.stage ||
+      (a.moto ?? 0) - (b.moto ?? 0) ||
+      b.range[0] - a.range[0] ||
+      a.index - b.index,
   )
 }
 
@@ -221,7 +245,7 @@ export function dropped(r: Race, heats: Heat[]) {
   const compare = (a: Rider, b: Rider) => {
     const x = codes.get(a.id)!,
       y = codes.get(b.id)!
-    return x === y ? compareSeed(a, b) : priority[x] - priority[y]
+    return x === y ? compareSeed(a, b) || 0 : priority[x] - priority[y]
   }
   list.sort(compare)
   const mixed =
@@ -246,5 +270,11 @@ export function dropped(r: Race, heats: Heat[]) {
           check(compare(x, y) <= 0, 'Сохраните порядок по рейтингу и DNF перед DNS.')
       }
   }
-  return { list, codes, pending: unresolved && !r.exitOrder }
+  return {
+    list,
+    codes,
+    pending: unresolved && !r.exitOrder,
+    canSwap: (a: Rider, b: Rider) =>
+      !compare(a, b) || (codes.get(a.id) === 'DSQ') !== (codes.get(b.id) === 'DSQ'),
+  }
 }

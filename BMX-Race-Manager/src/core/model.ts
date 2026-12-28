@@ -1,5 +1,10 @@
 export type Exit = 'DNS' | 'DNF' | 'DSQ'
 export interface Rider {
+  uci?: string
+  birth?: string
+  rank?: string
+  region?: string
+  club?: string
   previous?: number
   id: string
   name: string
@@ -10,7 +15,13 @@ export interface Rules {
   pairs: [number, number][]
   early: boolean
 }
+export const formats = {
+  'BMX Race 64': 'Гонка 64',
+  classic: 'Гонка «Классик»',
+  chrono: 'Хроно-гонка',
+}
 export interface Result {
+  times?: Record<string, number>
   exits?: Record<string, Exit>
   tieOrder?: string[]
   places: Record<string, number>
@@ -29,7 +40,8 @@ export interface Race {
   venue: string
   organizer: string
   category: string
-  format: 'BMX Race 64'
+  format: keyof typeof formats
+  qualification?: boolean
   size: number
   rules: Rules
   riders: Rider[]
@@ -54,6 +66,7 @@ export interface Heat extends Result {
 export type Snapshot = { race: Race; revision: number }
 export type Summary = Pick<Race, 'id' | 'name' | 'date' | 'category' | 'size' | 'started'> & {
   eventId?: string
+  format?: Race['format']
   count: number
   done: number
   total: number
@@ -67,7 +80,14 @@ export function validateRiders(riders: Rider[], limit: number) {
   check(riders.length <= limit, 'В списке больше участников, чем указано при создании.')
   check(unique(riders.map((r) => r.id)), 'Повтор внутреннего кода участника.')
   const seen = new Set<string>()
-  for (const { id, name, bib, rating, previous } of riders) {
+  for (const rider of riders) {
+    const { id, name, bib, rating, previous } = rider
+    check(
+      [rider.uci, rider.birth, rider.rank, rider.region, rider.club].every(
+        (x) => x === undefined || (typeof x === 'string' && x.length <= 200),
+      ),
+      'Проверьте данные для протокола.',
+    )
     check(
       previous === undefined || (Number.isSafeInteger(previous) && previous > 0),
       'Проверьте место в прошлой гонке.',

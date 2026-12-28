@@ -47,6 +47,7 @@ else
       }
       for (const channel of [
         'list',
+        'remove',
         'directory',
         'load',
         'create',

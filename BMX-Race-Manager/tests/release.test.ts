@@ -1,3 +1,6 @@
+import { change } from '../src/core/commands'
+import { parseTime, formatTime } from '../src/core/chrono'
+import { workbook } from '../electron/export'
 import { expect, it } from 'vitest'
 import Excel from 'exceljs'
 import { newDemo, newRace, demo } from '../src/core/demo'
@@ -10,7 +13,14 @@ import { standings } from '../src/core/report'
 it('Справочник переносит последний итог, не смешивает категории и исключает демо', () => {
   const db = new Store(':memory:')
   try {
-    const base = { ...newRace(), name: 'Тест', venue: 'Трек', organizer: 'Клуб', category: 'А', size: 8 }
+    const base = {
+      ...newRace(),
+      name: 'Тест',
+      venue: 'Трек',
+      organizer: 'Клуб',
+      category: 'А',
+      size: 8,
+    }
     const roster = newDemo()
       .riders.slice(0, 8)
       .map((x, i) => ({ ...x, id: 'synthetic-' + i }))
@@ -103,4 +113,98 @@ it('В стартовом протоколе и карточке заезда у
   expect(start.rows).toHaveLength(64)
   expect(start.rows.filter((row) => !row[1])).toHaveLength(22)
   expect(documentData(r, 'heat', 'М1.1').rows[7]).toEqual([1, '', '', '', '', '', '', ''])
+})
+
+it('Время до тысячной, отдельный этап, контроль ошибок и равные результаты', async () => {
+  expect(['42,51', '0:42.510', '42.510', '1:02,002'].map(parseTime)).toEqual([
+    42510, 42510, 42510, 62002,
+  ])
+  for (const t of ['0', '-1', '1:60', '1.2001', '1:2', 'нет', '1e2']) expect(parseTime(t)).toBeNull()
+  expect(formatTime(62002)).toBe('1:02,002')
+  const base = newDemo()
+  let r: typeof base = { ...base, format: 'chrono', size: 3, riders: base.riders.slice(0, 3) }
+  const [a, b, c] = r.riders.map((x) => x.id)
+  expect(() => change(r, { type: 'time', rider: a, ms: 0 })).toThrow()
+  expect(() => change(r, { type: 'time', rider: 'unknown', ms: 1 })).toThrow()
+  r = change(r, { type: 'time', rider: a, ms: 50000 })[0]
+  expect(() => change(r, { type: 'finishChrono', order: [a] })).toThrow()
+  r = change(r, { type: 'time', rider: b, ms: 40002 })[0]
+  r = change(r, { type: 'time', rider: c, ms: 40002 })[0]
+  expect(() => change(r, { type: 'finishChrono', order: [a, b, c] })).toThrow()
+  expect(() => change(r, { type: 'confirm', heat: 'Х' })).toThrow()
+  expect(() => documentData(r, 'final')).toThrow()
+  r = change(r, { type: 'finishChrono', order: [c, b, a] })[0]
+  expect(standings(r).map((x) => x.rider.id)).toEqual([c, b, a])
+  expect(documentData(r, 'start').rows).toHaveLength(3)
+  expect(documentData(r, 'heat', 'Х').rows[2]).toContain('0:40,002')
+  expect(documentHtml(documentData(r, 'final'))).toContain('0:40,002')
+  expect(workbook(r).worksheets[0].getCell('I3').value).toBe('0:40,002')
+})
+it('Стартовые протоколы квалификации и Классика с дорожками и данными гонщиков', () => {
+  const base = newDemo()
+  let r: typeof base = {
+    ...base,
+    format: 'classic',
+    qualification: true,
+    size: 2,
+    riders: base.riders.slice(0, 2),
+  }
+  const [a, b] = r.riders.map((x) => x.id)
+  expect(documentData(r, 'chrono').rows).toHaveLength(2)
+  expect(() => documentData(r, 'start')).toThrow()
+  r = change(r, { type: 'time', rider: a, ms: 41500 })[0]
+  r = change(r, { type: 'time', rider: b, ms: 40500 })[0]
+  r = change(r, { type: 'finishChrono', order: [b, a] })[0]
+  const data = documentData(r, 'start')
+  expect(data.rows[0]).toContain('0:40,500')
+  expect(data.rows[0]).toContain('8 / 2 / 3')
+  expect(data.rows.every((row) => row.length === data.headers.length)).toBe(true)
+})
+it('Удаление из архива защищено от устаревшей версии и сохраняет соседнюю категорию', () => {
+  const db = new Store(':memory:')
+  try {
+    const a = db.create(newDemo())
+    const b = db.create({ ...newDemo(), eventId: a.race.eventId, category: 'Другая' })
+    const saved = db.change(a.race.id, a.revision, {
+      type: 'enter',
+      heat: 'М1.1',
+      rider: a.race.riders[0].id,
+      place: 1,
+    })
+    expect(() => db.remove(a.race.id, a.revision)).toThrow()
+    expect(db.log(a.race.id)).toHaveLength(2)
+    db.remove(a.race.id, saved.revision)
+    expect(db.log(a.race.id)).toHaveLength(0)
+    expect(() => db.load(a.race.id)).toThrow()
+    expect(db.list().map((s) => s.id)).toEqual([b.race.id])
+    expect(db.load(b.race.id)).toEqual(b)
+  } finally {
+    db.close()
+  }
+})
+it('Отдельные блоки списка в книге, пробел в номере, данные для печати', async () => {
+  const b = new Excel.Workbook()
+  const header = [
+    'МЕСТО',
+    'НОМЕР',
+    'КОД UCI',
+    'ФАМИЛИЯ ИМЯ ОТЧЕСТВО',
+    'ДАТА РОЖД.',
+    'РАЗРЯД',
+    'СУБЪЕКТ, ГОРОД',
+    'СПОРТИВНАЯ ОРГАНИЗАЦИЯ',
+  ]
+  b.addWorksheet('Старт').addRows([
+    ['Категория А'],
+    header,
+    [1, '012 а', 0, 'Тест Один', new Date('2010-12-01'), 'б/р', 'Город', 'Клуб'],
+    ['Категория Б'],
+    header,
+    [1, '023', 0, 'Тест Два'],
+  ])
+  const sheets = await readSheets(await b.xlsx.writeBuffer())
+  expect(sheets).toHaveLength(2)
+  const data = preview(sheets[0], guess(sheets[0].rows), [], 1)
+  expect(data.errors).toEqual([])
+  expect(data.riders[0]).toMatchObject({ bib: '012а', birth: '01.12.2010', club: 'Клуб' })
 })

@@ -1,4 +1,5 @@
 import { Changes, Directory } from './Tools'
+import { hasChrono } from '../core/chrono'
 import { provisional } from '../core/rules'
 import { useRef, useState } from 'react'
 import { ArrowRight, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
@@ -95,7 +96,12 @@ export function Registration({ race: r, save, go, notify }: Controls) {
               Всего
               <select value={r.size} onChange={(e) => save({ type: 'size', size: +e.target.value })}>
                 {Array.from({ length: 64 }, (_, i) => (
-                  <option key={i} disabled={i + 1 < r.riders.length || (!!r.version && i < 7)}>
+                  <option
+                    key={i}
+                    disabled={
+                      i + 1 < r.riders.length || (!!r.version && r.format === 'BMX Race 64' && i < 7)
+                    }
+                  >
                     {i + 1}
                   </option>
                 ))}
@@ -121,22 +127,26 @@ export function Registration({ race: r, save, go, notify }: Controls) {
               onClick={() => {
                 if (
                   confirm(
-                    r.version
-                      ? 'Сформировать сетку? Обмен и дозаявка в свободные места доступны до первого ввода.'
-                      : 'Сформировать сетку? Список участников будет закрыт для изменений.',
+                    hasChrono(r)
+                      ? 'Начать хроно? Список участников будет закрыт.'
+                      : r.version
+                        ? 'Сформировать сетку? Обмен и дозаявка в свободные места доступны до первого ввода.'
+                        : 'Сформировать сетку? Список участников будет закрыт для изменений.',
                   ) &&
                   save({ type: 'start' })
                 )
                   go('Заезды')
               }}
             >
-              Сформировать сетку
+              {hasChrono(r) ? 'Начать хроно' : 'Сформировать сетку'}
               <ArrowRight />
             </button>
           </>
         ) : (
           <>
-            {r.version && !Object.keys(r.results).length && <Changes race={r} save={save} />}
+            {r.version && !hasChrono(r) && !Object.keys(r.results).length && (
+              <Changes race={r} save={save} />
+            )}
             <button onClick={() => go('Заезды')}>
               Открыть заезды
               <ArrowRight />
@@ -146,7 +156,7 @@ export function Registration({ race: r, save, go, notify }: Controls) {
       </div>
       {!r.started && (
         <form
-          className="panel editor"
+          className="panel registrationForm"
           onSubmit={(e) => {
             e.preventDefault()
             const rider = { ...edit, name: edit.name.trim(), bib: edit.bib.trim() }
@@ -158,48 +168,73 @@ export function Registration({ race: r, save, go, notify }: Controls) {
               input.current?.focus()
           }}
         >
-          <label>
-            ФИО
-            <input
-              ref={input}
-              value={edit.name}
-              onChange={(e) => setEdit({ ...edit, name: e.target.value })}
-              required
-              maxLength={150}
-            />
-          </label>
-          <label>
-            Номер
-            <input
-              value={edit.bib}
-              onChange={(e) => setEdit({ ...edit, bib: e.target.value })}
-              required
-              maxLength={16}
-            />
-          </label>
-          <label>
-            Рейтинг
-            <input
-              type="number"
-              min="1"
-              placeholder="Без рейтинга"
-              value={edit.rating ?? ''}
-              onChange={(e) => setEdit({ ...edit, rating: e.target.value ? +e.target.value : null })}
-            />
-          </label>
-          <button disabled={!editing && r.riders.length === r.size}>
-            <Plus />
-            {editing ? 'Сохранить' : 'Добавить'}
-          </button>
-          {editing && (
-            <button type="button" onClick={() => setEdit(empty())}>
-              <X />
-              Отмена
+          <div className="editor">
+            <label>
+              ФИО
+              <input
+                ref={input}
+                value={edit.name}
+                onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+                required
+                maxLength={150}
+              />
+            </label>
+            <label>
+              Номер
+              <input
+                value={edit.bib}
+                onChange={(e) => setEdit({ ...edit, bib: e.target.value })}
+                required
+                maxLength={16}
+              />
+            </label>
+            <label>
+              Рейтинг
+              <input
+                type="number"
+                min="1"
+                placeholder="Без рейтинга"
+                value={edit.rating ?? ''}
+                onChange={(e) => setEdit({ ...edit, rating: e.target.value ? +e.target.value : null })}
+              />
+            </label>
+            <button disabled={!editing && r.riders.length === r.size}>
+              <Plus />
+              {editing ? 'Сохранить' : 'Добавить'}
             </button>
-          )}
+            {editing && (
+              <button type="button" onClick={() => setEdit(empty())}>
+                <X />
+                Отмена
+              </button>
+            )}
+          </div>
+          <details className="riderExtras">
+            <summary>Данные для протокола</summary>
+            <div className="formgrid">
+              {(
+                [
+                  ['uci', 'Код UCI'],
+                  ['birth', 'Дата рождения'],
+                  ['rank', 'Разряд'],
+                  ['region', 'Субъект, город'],
+                  ['club', 'Спортивная организация'],
+                ] as const
+              ).map(([field, label]) => (
+                <label key={field}>
+                  {label}
+                  <input
+                    maxLength={200}
+                    value={edit[field] ?? ''}
+                    onChange={(e) => setEdit({ ...edit, [field]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+          </details>
         </form>
       )}
-      {r.version && provisional(r.size) && (
+      {r.version && r.format === 'BMX Race 64' && provisional(r.size) && (
         <p className="warn">
           Для этого состава нижняя сетка предварительная. Проверьте порядок до начала гонки.
         </p>
@@ -223,7 +258,11 @@ export function Registration({ race: r, save, go, notify }: Controls) {
         </label>
         <div className="spacer" />
         <span className="muted">
-          {r.started ? 'Посев сформирован' : 'Без рейтинга участник попадёт в конец списка посева.'}
+          {hasChrono(r)
+            ? 'Порядок старта хроно соответствует порядку регистрации.'
+            : r.started
+              ? 'Посев сформирован'
+              : 'Без рейтинга участник попадёт в конец списка посева.'}
         </span>
       </div>
       <div className="panel">
@@ -344,7 +383,11 @@ function Importer({
         <h1>Импорт Excel</h1>
         <div className="spacer" />
         <button onClick={close}>Отмена</button>
-        <button disabled={!!errors.length || !rows.length} className="primary" onClick={() => add(rows)}>
+        <button
+          disabled={!!errors.length || !rows.length}
+          className="primary"
+          onClick={() => add(rows)}
+        >
           Добавить участников ({rows.length})
         </button>
       </div>

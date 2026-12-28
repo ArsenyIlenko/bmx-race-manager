@@ -17,14 +17,30 @@ export class Store {
  CREATE INDEX IF NOT EXISTS by_race ON versions(id,revision);
  CREATE TABLE IF NOT EXISTS races (id TEXT PRIMARY KEY,revision INTEGER NOT NULL, info TEXT NOT NULL);`)
   }
-  list(): (Summary & { created: number })[] {
+  list(): (Summary & { created: number; revision: number })[] {
     return this.db
       .prepare(
-        `SELECT info, (SELECT min(revision) FROM versions WHERE id = races.id) AS created
+        `SELECT info,revision, (SELECT min(revision) FROM versions WHERE id = races.id) AS created
         FROM races ORDER BY revision DESC`,
       )
       .all()
-      .map((row) => ({ ...JSON.parse(String(row.info)), created: Number(row.created) }))
+      .map((row) => ({
+        ...JSON.parse(String(row.info)),
+        created: Number(row.created),
+        revision: Number(row.revision),
+      }))
+  }
+  remove(id: string, revision: number) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const deleted = this.db.prepare('DELETE FROM races WHERE id=? AND revision=?').run(id, revision)
+      check(deleted.changes === 1, 'Гонка изменилась или уже удалена. Откройте архив заново.')
+      this.db.prepare('DELETE FROM versions WHERE id=?').run(id)
+      this.db.exec('COMMIT')
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
   }
   load(id: string, revision?: number): Snapshot {
     const row =

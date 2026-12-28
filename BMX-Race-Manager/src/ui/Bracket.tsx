@@ -1,3 +1,4 @@
+import { formatTime } from '../core/chrono'
 import { useState } from 'react'
 import { ArrowRight, FileDown, Minus, Plus, Search } from 'lucide-react'
 import { slots } from '../core/moto'
@@ -174,6 +175,8 @@ export function Results({
 }: Controls & { revision: number }) {
   const rows = standings(race)
   const ready = rows.length === race.size
+  const classic = race.format === 'classic'
+  const rounds = [...new Set(heats.map(round))]
   async function download() {
     try {
       if (await window.bmx.exportExcel(race.id, revision)) notify('Протокол сохранён.')
@@ -199,9 +202,9 @@ export function Results({
       {race.version && <Tail race={race} heats={heats} save={save} />}
       {!ready && (
         <p>
-          {heats.some((h) => h.stage === 3)
-            ? 'В таблице только подтверждённые финалы. После последнего откроется экспорт.'
-            : 'Для неполной сетки правила продвижения ещё не согласованы.'}
+          {race.version
+            ? 'Для выгрузки нужно завершить все заезды и подтвердить спорные места.'
+            : 'В таблице только подтверждённые финалы.'}
         </p>
       )}
       <div className="panel">
@@ -211,7 +214,8 @@ export function Results({
               <th>Место</th>
               <th>Номер</th>
               <th>ФИО</th>
-              {[...new Set(heats.map(round))].map((s) => (
+              {classic && <th>Сумма мото</th>}
+              {rounds.map((s) => (
                 <th key={s}>{s}</th>
               ))}
             </tr>
@@ -224,13 +228,20 @@ export function Results({
                 </td>
                 <td>{rider.bib}</td>
                 <td>{rider.name}</td>
-                {[...new Set(heats.map(round))].map((s) => {
+                {classic && (
+                  <td>
+                    {heats.find((h) => h.moto === 3 && h.places[rider.id])?.points?.[rider.id] ?? '—'}
+                  </td>
+                )}
+                {rounds.map((s) => {
                   const h = history.find((x) => round(heats.find((y) => y.id === x.heat)!) === s)
                   return (
                     <td key={s}>
                       {h ? (
                         <button className="bare" onClick={() => select(h.heat)}>
-                          {h.heat} · {h.place}
+                          {h.stage === -1
+                            ? formatTime(heats[0].times?.[rider.id]) || h.place
+                            : h.heat + ' · ' + h.place}
                         </button>
                       ) : (
                         '—'
@@ -242,7 +253,7 @@ export function Results({
             ))}
           </tbody>
         </table>
-        {!rows.length && <div className="empty">Подтверждённых финалов пока нет.</div>}
+        {!rows.length && <div className="empty">Подтверждённых мест пока нет.</div>}
       </div>
     </>
   )

@@ -187,3 +187,87 @@ it('В неполных заездах 33–42 свободные места о�
     if (n === 42) expect(finals.map((h) => h.riders.length)).toEqual([2, 8])
   }
 })
+
+function classic(n: number, qualification = false): Race {
+  return { ...category(n), format: 'classic', qualification }
+}
+it('Классик от 1 до 64. В каждом составе три мото, после отсечения нет нижних стартов', () => {
+  for (let n = 1; n <= 64; n++) {
+    const r = run(classic(n))
+    const heats = grid(r)
+    const groups = lineups(r).length
+    expect(heats.filter((h) => h.moto)).toHaveLength(groups * 3)
+    const rows = protocol(r).rows
+    expect(new Set(rows.map((x) => x.rider.id)).size).toBe(n)
+    if (groups === 1) expect(rows.map((x) => x.rider.rating)).toEqual(r.riders.map((x) => x.rating))
+    else {
+      const lower = rows.slice(groups * 4)
+      expect(lower.every((x) => x.history.length === 3)).toBe(true)
+      expect(lower.map((x) => x.rider.rating)).toEqual(r.riders.slice(groups * 4).map((x) => x.rating))
+    }
+    if (n === 64) expect(heats).toHaveLength(36)
+  }
+})
+it('Классик. Сначала все пятые, потом шестые, при равных очках раньше стартовавший выше', () => {
+  const r = classic(64)
+  for (const h of grid(r).filter((h) => h.moto === 1)) {
+    // В первой и второй группе пятые набирают по 16, а в третьей 15.
+    const places =
+      h.index < 2
+        ? [1, 2, 3, 4, 6, 5, 7, 8]
+        : h.index === 3
+          ? [1, 2, 3, 4, 8, 7, 5, 6]
+          : [1, 2, 3, 4, 5, 6, 7, 8]
+    r.results[h.id] = {
+      places: Object.fromEntries(h.riders.map((x, i) => [x.id, places[i]])),
+      confirmed: true,
+    }
+  }
+  const done = run(r)
+  const rows = protocol(done).rows
+  expect(rows.slice(32, 40).map((x) => x.rider.rating)).toEqual([35, 37, 38, 39, 40, 33, 34, 36])
+  expect(rows[40].rider.rating).toBe(41)
+  expect(rows[39].history).toHaveLength(3)
+})
+it('Хроно квалификация. Посев по кругу, выбывший не попадает в мото, время сохраняется', () => {
+  let r = classic(17, true)
+  expect(grid(r).map((x) => x.id)).toEqual(['Х'])
+  for (const [i, x] of r.riders.entries())
+    r = change(
+      r,
+      i === 0
+        ? { type: 'time', ms: null, rider: x.id, status: 'DNF' }
+        : { type: 'time', ms: 40000 - i, rider: x.id },
+    )[0]
+  r = change(r, {
+    type: 'finishChrono',
+    order: r.riders
+      .slice(1)
+      .reverse()
+      .map((x) => x.id),
+  })[0]
+  expect(lineups(r).map((g) => g.map((x) => x.rating))).toEqual([
+    [17, 13, 9, 5],
+    [16, 12, 8, 4],
+    [15, 11, 7, 3],
+    [14, 10, 6, 2],
+  ])
+  expect(() => change(r, { type: 'time', rider: r.riders[1].id, ms: 60000 })).toThrow()
+  const rows = protocol(run(r)).rows
+  expect(rows[16].rider.rating).toBe(1)
+  expect(rows[16].history).toHaveLength(1)
+})
+it('Выбывшие. Пять решений, пустой комментарий, проверка и выгрузка 64 мест', () => {
+  let r = category()
+  for (const [i, value] of (['DNF', 'DNF', 'DNF', 'DNS', 'DSQ'] as const).entries()) {
+    r = change(r, { type: 'exit', heat: 'М1.1', rider: r.riders[i * 8].id, value, reason: 'Судья' })[0]
+  }
+  r = run(r)
+  expect(standings(r)).toHaveLength(59)
+  const tail = dropped(r, grid(r))
+  const order = tail.list.map((x) => x.id)
+  expect(() => change(r, { type: 'tail', order: [...order].reverse(), reason: '' })).toThrow()
+  const [next, label] = change(r, { type: 'tail', order, reason: '' })
+  expect(label).toContain('007')
+  expect(protocol(next).rows).toHaveLength(64)
+})

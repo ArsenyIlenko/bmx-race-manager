@@ -1,10 +1,11 @@
 import type { Rider } from './core/model'
-export type DocumentKind = 'list' | 'start' | 'heat' | 'final'
+export type DocumentKind = 'list' | 'chrono' | 'start' | 'heat' | 'final'
 export type Output = 'pdf' | 'xlsx' | 'print'
 import type { Race, Snapshot, Entry, Summary } from './core/model'
 import type { Action } from './core/commands'
 export interface Bridge {
-  list: () => (Summary & { created: number })[]
+  list: () => (Summary & { created: number; revision: number })[]
+  remove: (id: string, revision: number) => void
   directory: (id: string) => Rider[]
   document: (
     id: string,
