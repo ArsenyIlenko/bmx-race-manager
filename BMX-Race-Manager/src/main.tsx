@@ -124,12 +124,12 @@ function App() {
   }
   function startDemo() {
     try {
-      const first = api.create(demo())
+      const first = api.create({ ...demo(), updated: true })
       for (const [category, size] of [
         ['Юниоры', 37],
         ['Юниорки', 42],
       ] as const) {
-        const d = demo()
+        const d = { ...demo(), updated: true }
         api.create({
           ...d,
           eventId: first.race.eventId,
@@ -461,9 +461,9 @@ function App() {
                 <p>
                   В «Классике» после трёх мото в следующий этап проходят первые четыре из каждой группы.
                   В хроно побеждает участник с наименьшим временем круга. В гонке 64 в 1/8 финала группы
-                  проводят три мото в одном составе. При равной сумме решает третье мото. Пара может
-                  стартовать по готовности. Финалы идут от последних мест к первым. Подтверждённые места
-                  защищены. Соревнования версии 0.1 открываются по прежним правилам.
+                  проводят три мото в одном составе. При равной сумме решает третье мото. Очередь идёт
+                  снизу вверх. Результаты можно исправить до начала следующего этапа. Соревнования
+                  версии 0.1 открываются по прежним правилам.
                 </p>
               </article>
             </section>
@@ -584,7 +584,7 @@ function Create({ create, back }: { create: (r: Race) => void; back: () => void 
                 required
                 maxLength={150}
                 type={field === 'date' ? 'date' : field === 'size' ? 'number' : 'text'}
-                min={field === 'size' ? (r.format === 'BMX Race 64' ? 8 : 1) : undefined}
+                min={field === 'size' ? 1 : undefined}
                 max={field === 'size' ? 64 : undefined}
                 value={r[field] || ''}
                 onChange={(e) =>
@@ -598,10 +598,7 @@ function Create({ create, back }: { create: (r: Race) => void; back: () => void 
           ))}
           <RaceType value={r} onChange={(choice) => set({ ...r, ...choice })} />
         </div>
-        <p>
-          От {r.format === 'BMX Race 64' ? 8 : 1} до 64 гонщиков. Тип гонки задаётся отдельно для каждой
-          категории.
-        </p>
+        <p>От 1 до 64 гонщиков. Тип гонки задаётся отдельно для каждой категории.</p>
         {hasChrono(r) && (
           <p>
             Один круг на время.{' '}

@@ -1,4 +1,4 @@
-export type Exit = 'DNS' | 'DNF' | 'DSQ'
+export type Exit = 'DNS' | 'DNF' | 'DSQ' | 'REL'
 export interface Rider {
   uci?: string
   birth?: string
@@ -43,6 +43,7 @@ export const headingFields = {
 }
 export type Heading = Partial<Record<keyof typeof headingFields, string>> & { logos?: boolean }
 export interface Race {
+  updated?: boolean
   heading?: Heading
   version?: 2
   eventId?: string

@@ -61,6 +61,7 @@ function validate(r: Race) {
       r.rules.pairs.flat().sort().join('') === '12345678',
     'Каждый стартовый заезд должен входить ровно в одну пару.',
   )
+  check(r.updated === undefined || typeof r.updated === 'boolean', 'Проверьте версию регламента.')
   if (r.heading !== undefined)
     check(
       r.heading &&
@@ -208,7 +209,30 @@ export function confirmHeat(r: Race, id: string) {
   grid(updated)
   return updated
 }
+export function canCorrect(r: Race, h: Heat, heats: Heat[]) {
+  return (
+    !!r.updated &&
+    h.confirmed &&
+    !heats.some(
+      (x) =>
+        r.results[x.id] &&
+        (x.stage > h.stage ||
+          (x.stage === h.stage && x.range[0] < h.range[0]) ||
+          (x.stage === h.stage && (x.moto ?? 0) > (h.moto ?? 0))),
+    )
+  )
+}
 export function reopen(r: Race, id: string, approved = false) {
+  if (r.updated) {
+    const heats = grid(r)
+    const h = heats.find((x) => x.id === id)
+    check(h && canCorrect(r, h, heats), 'Следующий этап уже начался.')
+    return {
+      ...r,
+      exitOrder: undefined,
+      results: { ...r.results, [id]: { ...r.results[id], confirmed: false, tieOrder: undefined } },
+    }
+  }
   check(!r.version, 'Подтверждённое решение изменять нельзя.')
   check(r.results[id]?.confirmed, 'Заезд ещё не подтверждён.')
   const results = { ...r.results, [id]: { ...r.results[id], confirmed: false } }

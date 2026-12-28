@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs'
-import { makeForm, formHtml, printSheets, type Form } from './forms'
-import type { DocumentKind } from '../src/bridge'
+import { sign, signedRace, makeForm, formHtml, printSheets, type Form } from './forms'
+import type { Signature, DocumentKind } from '../src/bridge'
 import { formatTime } from '../src/core/chrono'
 import { classicLanes } from '../src/core/rules'
 import { formats, check, type Rider, type Race } from '../src/core/model'
@@ -17,6 +17,18 @@ const titles = {
   final: 'Итоговый протокол',
 }
 type Row = (string | number)[]
+function motoMarks(heats: ReturnType<typeof grid>, index: number, id?: string): Row {
+  if (!id) return ['', '', '', '', '']
+  const group = heats.filter((h) => h.moto && h.index === index)
+  const third = group[2]
+  const rank = third?.ranking?.findIndex((x) => x.id === id) ?? -1
+  const marks = group.map((h) => (h.confirmed ? (h.exits?.[id] ?? h.places[id] ?? '') : ''))
+  return [
+    ...marks,
+    third?.confirmed ? (third.points?.[id] ?? '') : '',
+    third?.confirmed && rank >= 0 ? rank + 1 : '',
+  ]
+}
 type Doc = {
   form?: Form
   title: string
@@ -111,9 +123,7 @@ function documentRows(r: Race, kind: DocumentKind, id?: string): Doc {
         'М1',
         'М2',
         'М3',
-        '¼',
-        '½',
-        'Финал',
+        ...(r.updated ? ['Место'] : ['¼', '½', 'Финал']),
       ],
       rows: first.flatMap((m) =>
         slots(m).map((x, i) => [
@@ -121,12 +131,9 @@ function documentRows(r: Race, kind: DocumentKind, id?: string): Doc {
           ...profile(x),
           ...(timing ? [x ? formatTime(timing.times?.[x.id]) : ''] : []),
           classicLanes[i].join(' / '),
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
+          ...(r.updated
+            ? motoMarks(heats, m.index, x?.id).filter((_, j) => j !== 3)
+            : ['', '', '', '', '', '']),
         ]),
       ),
     }
@@ -177,7 +184,8 @@ function documentRows(r: Race, kind: DocumentKind, id?: string): Doc {
     const first = heats.filter((x) => round(x) === round(heats[0]))
     return {
       kind,
-      title: title + ' · ' + (first[0].moto ? '1/8 финала' : round(first[0])),
+      title:
+        title + ' · ' + (first[0].moto ? (r.size <= 8 ? 'Три мото' : '1/8 финала') : round(first[0])),
       meta,
       headers: first[0].moto
         ? ['Заезд', 'ФИО', '№', 'Мото 1', 'Мото 2', 'Мото 3', 'Очки', 'Место']
@@ -189,8 +197,19 @@ function documentRows(r: Race, kind: DocumentKind, id?: string): Doc {
               ? [h.index + 1, '', '', '', '', '', '', '']
               : [h.index + 1, '', '', i + 1, '']
             : h.moto
-              ? [h.index + 1, x.name, x.bib, '', '', '', '', '']
-              : [h.index + 1, x.name, x.bib, i + 1, ''],
+              ? [
+                  h.index + 1,
+                  x.name,
+                  x.bib,
+                  ...(r.updated ? motoMarks(heats, h.index, x.id) : ['', '', '', '', '']),
+                ]
+              : [
+                  h.index + 1,
+                  x.name,
+                  x.bib,
+                  i + 1,
+                  r.updated && h.confirmed ? (h.exits?.[x.id] ?? h.places[x.id]) : '',
+                ],
         ),
       ),
     }
@@ -207,7 +226,9 @@ function documentRows(r: Race, kind: DocumentKind, id?: string): Doc {
       rows: original.map((x) => {
         if (!x) return [h.index + 1, '', '', '', '', '', '', '']
         const marks = series.map((m) => m.exits?.[x.id] ?? m.places[x.id] ?? '')
-        const sum = marks.reduce<number>((s, m) => s + (typeof m === 'number' ? m : 0), 0)
+        const sum = r.updated
+          ? (h.points?.[x.id] ?? 0)
+          : marks.reduce<number>((s, m) => s + (typeof m === 'number' ? m : 0), 0)
         const pos = h.ranking?.indexOf(x) ?? -1
         return [
           h.index + 1,
@@ -307,4 +328,35 @@ export function documentHtml(d: Doc) {
  <style>@page{size:A4 ${d.headers.length > 8 ? 'landscape' : 'portrait'};margin:10mm}body{font:${d.headers.length > 8 ? '8' : '10'}pt Arial;color:#142033;margin:0}table{width:100%;border-collapse:collapse}th,td{border:1px solid #8794a2;padding:5px;text-align:center;overflow-wrap:anywhere}tbody,tr{break-inside:avoid}td:nth-child(2){text-align:left;width:${d.headers.length > 8 ? '19' : '30'}%}td:nth-child(8){${d.headers.length > 8 ? 'width:16%' : ''}}td:nth-child(3){font-weight:bold;font-size:11pt}th{background:#e5eaf1}thead tr:first-child th{border:0;background:white;text-align:left;padding:0 0 12px;font-weight:400}h1{font-size:17pt;margin:0 0 6px}tbody:nth-child(odd){background:#f2f5f8}</style></head>
  <body><table><thead><tr><th colspan="${d.headers.length}"><h1>${escapeText(d.title)}</h1>${escapeText(d.meta)}</th></tr><tr>${d.headers.map((s) => '<th>' + escapeText(s) + '</th>').join('')}</tr></thead>
  ${groups.map((g) => '<tbody>' + g.map((row) => '<tr>' + row.map((v) => '<td>' + escapeText(v) + '</td>').join('') + '</tr>').join('') + '</tbody>').join('')}</table>${d.headers.length > 8 ? '<p style="display:flex;justify-content:space-between;break-inside:avoid;padding-top:12px"><span>Главный судья ______________</span><span>Главный секретарь ______________</span><span>Судья на финише ______________</span></p>' : ''}</body></html>`
+}
+
+export function eventBook(races: Race[], panel?: Signature[], startsOnly = false) {
+  const book = new ExcelJS.Workbook()
+  for (const [i, race] of races.entries()) {
+    const r = signedRace(race, panel)
+    const kinds: DocumentKind[] = r.qualification ? ['chrono'] : []
+    if (!r.qualification || r.results['Х']?.confirmed) kinds.push('start')
+    if (!startsOnly) kinds.push('final')
+    for (const kind of kinds) {
+      try {
+        const d = documentData(r, kind)
+        if (kind === 'final') sign(d.form!, panel)
+        printSheets(
+          book,
+          d.form!,
+          String(i + 1) + ' ' + (kind === 'chrono' ? 'Хроно' : kind === 'start' ? 'Старт' : 'Итог'),
+        )
+      } catch (e) {
+        throw new Error(r.category + ' — ' + (e as Error).message)
+      }
+    }
+    if (startsOnly) continue
+    const data = book.addWorksheet(i + 1 + ' Данные')
+    const d = documentData(r, 'final')
+    data.addRow([r.category])
+    data.addRow(d.headers)
+    data.addRows(d.rows)
+    data.columns.forEach((col, j) => (col.width = j === 1 ? 40 : 23))
+  }
+  return book
 }

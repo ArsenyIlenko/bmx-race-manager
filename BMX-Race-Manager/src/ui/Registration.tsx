@@ -99,7 +99,8 @@ export function Registration({ race: r, save, go, notify }: Controls) {
                   <option
                     key={i}
                     disabled={
-                      i + 1 < r.riders.length || (!!r.version && r.format === 'BMX Race 64' && i < 7)
+                      i + 1 < r.riders.length ||
+                      (!r.updated && !!r.version && r.format === 'BMX Race 64' && i < 7)
                     }
                   >
                     {i + 1}

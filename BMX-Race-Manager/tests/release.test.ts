@@ -15,6 +15,7 @@ it('Справочник переносит последний итог, не с
   try {
     const base = {
       ...newRace(),
+      updated: false,
       name: 'Тест',
       venue: 'Трек',
       organizer: 'Клуб',

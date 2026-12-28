@@ -12,13 +12,15 @@ export function standings(r: Race) {
     const finals = heats
       .filter((h) => h.stage === 3 && h.confirmed)
       .sort((a, b) => a.range[0] - b.range[0])
-    if (!closed && tail.list.length) return []
+    if ((r.updated && tail.pending) || (!closed && tail.list.length)) return []
     const ranked = finals.flatMap((h) =>
-      orderByHeat(h).map((rider, i) => ({ rider, place: h.range[0] + i })),
+      [...orderByHeat(h), ...(r.updated ? tail.list.filter((x) => h.exits?.[x.id]) : [])].map(
+        (rider, i) => ({ rider, place: h.range[0] + i }),
+      ),
     )
     if (r.format === 'chrono' && closed)
       ranked.push(...orderByHeat(heats[0]).map((rider, i) => ({ rider, place: i + 1 })))
-    if (r.format === 'classic') {
+    if (r.format === 'classic' || (r.updated && r.format === 'BMX Race 64' && r.size <= 8)) {
       const motos = heats.filter((h) => h.moto === 3)
       if (motos.length && motos.every(finished)) {
         const cut = motos.length === 1 ? 0 : 4
@@ -31,7 +33,12 @@ export function standings(r: Race) {
         ranked.push(...lower.map(({ rider }, i) => ({ rider, place: cut * motos.length + i + 1 })))
       }
     }
-    if (closed && !tail.pending) ranked.push(...tail.list.map((rider) => ({ rider, place: 0 })))
+    if (closed && !tail.pending)
+      ranked.push(
+        ...tail.list
+          .filter((x) => !ranked.some((y) => y.rider.id === x.id))
+          .map((rider) => ({ rider, place: 0 })),
+      )
     if (closed && !tail.pending)
       check(
         unique(ranked.map((x) => x.rider.id)) && ranked.length === r.size,

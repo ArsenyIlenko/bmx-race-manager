@@ -102,7 +102,7 @@ export class Store {
         const previous = ranks.get(x.id)
         const found = entries.get(key)
         if (!found) entries.set(key, { ...x, rating: previous ?? null, previous })
-        else if (!found.previous && previous) {
+        else if (!current.updated && !found.previous && previous) {
           found.previous = previous
           found.rating = previous
         }

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { classicLanes, provisional } from '../src/core/rules'
 import { formats, type Race } from '../src/core/model'
-import type { DocumentKind } from '../src/bridge'
+import type { DocumentKind, Signature } from '../src/bridge'
 
 type Value = string | number
 type Cell = {
@@ -24,6 +24,7 @@ export type Form = {
   pages: Line[][]
   left: number
   emblems: Emblem[]
+  signatures?: Emblem[]
   chrono: boolean
 }
 const local = join(__dirname, '..', process.versions.electron ? 'dist' : 'public', 'protocol')
@@ -216,7 +217,7 @@ export function makeForm(r: Race, kind: DocumentKind, rows: Value[][]): Form {
   }
   if (groups) {
     let page = [...lines]
-    const motos = classic || !!(r.version && r.size > 32)
+    const motos = classic || !!(r.version && (r.size > 32 || (r.updated && r.size <= 8)))
     const byGroup = new Map<number, Value[][]>()
     for (const row of rows) {
       const number = Number(row[0])
@@ -236,9 +237,14 @@ export function makeForm(r: Race, kind: DocumentKind, rows: Value[][]): Form {
           [
             ...left,
             text(classic ? 'СТАРТОВАЯ ПОЗИЦИЯ' : 'ПОРЯДОК ВЫБОРА', 3, 'center', true),
-            text(motos ? 'МОТО ЗАЕЗДЫ' : 'РЕЗУЛЬТАТ', 3, 'center', true),
-            ...['¼', '½', 'ФИНАЛ'].map((v) =>
-              cell(v, { bold: true, depth: 2, size: v.length === 1 ? 6 : 3.6 }),
+            text(motos ? 'МОТО ЗАЕЗДЫ' : r.updated ? 'ЗАЕЗД' : 'РЕЗУЛЬТАТ', 3, 'center', true),
+            ...(r.updated ? ['МЕСТО'] : ['¼', '½', 'ФИНАЛ']).map((v) =>
+              cell(v, {
+                bold: true,
+                depth: 2,
+                span: r.updated ? 3 : 1,
+                size: v.length === 1 ? 6 : 3.6,
+              }),
             ),
           ],
           true,
@@ -248,12 +254,12 @@ export function makeForm(r: Race, kind: DocumentKind, rows: Value[][]): Form {
           3.4,
           motos
             ? [1, 2, 3, 1, 2, 3].map((v) => cell(v, { bold: true }))
-            : [text('№', 3, 'center', true), text('МЕСТО', 3, 'center', true)],
+            : [text('№', 3, 'center', true), text(r.updated ? 'НОМЕР' : 'МЕСТО', 3, 'center', true)],
           true,
           7,
         ),
-        ...entries.map((row, i) =>
-          athlete(row[2], i + 1, [
+        ...entries.map((row, i) => {
+          const a = athlete(row[2], i + 1, [
             ...(classic ? classicLanes[i] : motos ? [i + 1, i + 1, i + 1] : [i + 1, '', '']),
             '',
             '',
@@ -261,8 +267,17 @@ export function makeForm(r: Race, kind: DocumentKind, rows: Value[][]): Form {
             '',
             '',
             '',
-          ]),
-        ),
+          ])
+          if (r.updated) {
+            if (motos) {
+              const marks = classic ? row.slice(-4, -1) : row.slice(3, 6)
+              a.cells.splice(10, 3, ...marks.map((x) => cell(x)))
+            }
+            a.cells.splice(13, 3, cell(row.at(-1) ?? '', { span: 3 }))
+            if (!motos) a.cells.splice(7, 6, cell(row[3], { span: 3 }), cell(number, { span: 3 }))
+          }
+          return a
+        }),
       ]
       if (height(page) + height(block) > 700 && page.length > lines.length) {
         pages.push(page)
@@ -293,7 +308,7 @@ export function makeForm(r: Race, kind: DocumentKind, rows: Value[][]): Form {
     }
     let page = [...lines]
     for (const row of rows) {
-      const status = final && String(row.at(-1)).match(/(?:^| · )(DNF|DNS|DSQ)$/)?.[1]
+      const status = final && String(row.at(-1)).match(/(?:^| · )(DNF|DNS|DSQ|REL)$/)?.[1]
       const mark = status ? row[0] + '\n' + status : row[0]
       const entry = athlete(row[2], mark, chrono ? ['', ''] : timedFinal ? [row[8]] : [])
       if (height(page) + entry.height + height(foot) > 708 && page.length > lines.length) {
@@ -317,12 +332,13 @@ const escape = (v: Value) =>
 export function formHtml(form: Form) {
   const { widths, left, emblems, pages } = form
   const cols = widths.map((w) => '<col style="width:' + w + 'pt">').join('')
-  const logos = emblems
-    .map(
-      ({ x, y, w, h, png }) =>
-        `<img alt="" style="left:${x}pt;top:${y}pt;width:${w}pt;height:${h}pt" src="data:image/png;base64,${png}">`,
-    )
-    .join('')
+  const renderImages = (images: Emblem[]) =>
+    images
+      .map(
+        ({ x, y, w, h, png }) =>
+          `<img alt="" style="left:${x}pt;top:${y}pt;width:${w}pt;height:${h}pt" src="data:image/png;base64,${png}">`,
+      )
+      .join('')
   const parts = pages.map((page, i) => {
     const rows = page
       .map((row) => {
@@ -335,7 +351,7 @@ export function formHtml(form: Form) {
         return `<tr class="${row.shade ? 'gray' : ''}" style="height:${row.height}pt">${cells}</tr>`
       })
       .join('')
-    return `<section>${logos}<table><colgroup>${cols}</colgroup>${rows}</table>${form.chrono ? '<footer>Страница ' + (i + 1) + ' из ' + pages.length + '</footer>' : ''}</section>`
+    return `<section>${renderImages(i === pages.length - 1 ? emblems.concat(form.signatures ?? []) : emblems)}<table><colgroup>${cols}</colgroup>${rows}</table>${form.chrono ? '<footer>Страница ' + (i + 1) + ' из ' + pages.length + '</footer>' : ''}</section>`
   })
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';img-src data:">
   <style>@page{size:A4 portrait;margin:54pt 14pt 37pt ${left}pt}
@@ -349,7 +365,7 @@ export function formHtml(form: Form) {
   </style></head><body>${parts.join('')}</body></html>`
 }
 
-export function printSheets(book: ExcelJS.Workbook, form: Form) {
+export function printSheets(book: ExcelJS.Workbook, form: Form, title = 'Протокол') {
   const { widths, pages, emblems, left } = form
   // В исходной книге листы рассчитаны на 38, 52 и 62 % при печати.
   // В редакторе используем полноразмерный шрифт, на бумаге — размеры плана.
@@ -361,7 +377,7 @@ export function printSheets(book: ExcelJS.Workbook, form: Form) {
   const images = emblems.map((e) => ({ ...e, id: book.addImage({ base64: e.png, extension: 'png' }) }))
   const border: Partial<ExcelJS.Border> = { style: 'thin', color: { argb: 'FF000000' } }
   for (const [i, page] of pages.entries()) {
-    const sh = book.addWorksheet(pages.length === 1 ? 'Протокол' : 'Протокол ' + (i + 1), {
+    const sh = book.addWorksheet(pages.length === 1 ? title : title + ' ' + (i + 1), {
       views: [{ showGridLines: false }],
       pageSetup: {
         paperSize: 9,
@@ -438,6 +454,9 @@ export function printSheets(book: ExcelJS.Workbook, form: Form) {
         nativeRowOff: Math.round(rowPoints(y) * 12700),
       } as ExcelJS.Anchor
     }
+    if (i === pages.length - 1)
+      for (const e of form.signatures ?? [])
+        images.push({ ...e, id: book.addImage({ base64: e.png, extension: 'png' }) })
     for (const { id, x, y, w, h } of images)
       sh.addImage(id, {
         tl: anchor(x, y),
@@ -447,4 +466,43 @@ export function printSheets(book: ExcelJS.Workbook, form: Form) {
     if (form.chrono) sh.headerFooter.oddFooter = '&C&10Страница ' + (i + 1) + ' из ' + pages.length
     sh.pageSetup.printArea = 'A1:' + sh.getCell(page.length, widths.length).address
   }
+}
+
+export function signedRace(r: Race, panel?: Signature[]): Race {
+  if (!panel) return r
+  if (
+    panel.length !== 3 ||
+    panel.some(
+      (s) =>
+        !s.name.trim() ||
+        s.name.length > 150 ||
+        !/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(s.png) ||
+        s.png.length > 700000,
+    )
+  )
+    throw new Error('Проверьте подписи.')
+  const heading = { ...r.heading }
+  for (const [i, key] of (['chief', 'secretary', 'finish'] as const).entries()) {
+    if (heading[key] && heading[key] !== panel[i].name)
+      throw new Error(
+        'Судьи в шапке и книге подписей не совпадают. Проверьте раздел «Протоколы» для категории ' +
+          r.category +
+          '.',
+      )
+    heading[key] = panel[i].name
+  }
+  return { ...r, heading }
+}
+
+export function sign(form: Form, panel?: Signature[]) {
+  if (!panel) return
+  const page = form.pages.at(-1)!
+  const y = height(page) - 23
+  form.signatures = panel.map(({ png }, i) => ({
+    png,
+    x: [26, 191, 341][i],
+    y: y + (i === 1 ? 4 : 0),
+    w: [130, 127, 136][i],
+    h: i === 1 ? 14 : 21,
+  }))
 }

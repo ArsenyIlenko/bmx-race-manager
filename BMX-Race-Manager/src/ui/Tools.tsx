@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, type ReactNode } from 'react'
+import { panels, panelFor, readPanel } from '../io/signatures'
 import { FileText, Users, Plus, Printer, X, ArrowRightLeft } from 'lucide-react'
 import type { DocumentKind, Output } from '../bridge'
 import type { Race, Rider, Heat } from '../core/model'
@@ -226,7 +227,10 @@ export function Documents({
   const [heading, edit] = useState<Heading>(race.heading ?? {})
   useEffect(() => edit(race.heading ?? {}), [race.heading])
   const dirty = JSON.stringify(heading) !== JSON.stringify(race.heading ?? {})
-  const [kind, set] = useState<DocumentKind>('list')
+  const [kind, set] = useState<DocumentKind | 'book' | 'starts'>('list')
+  const [panel, showPanel] = useState(() => panelFor(race))
+  const [active, enable] = useState(!!panel)
+  const key = race.eventId ?? race.id
   const [id, choose] = useState('')
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
@@ -239,16 +243,18 @@ export function Documents({
       ? race.riders.length > 0
       : kind === 'chrono'
         ? !!heats[0]?.times
-        : kind === 'start'
-          ? race.started && (!race.qualification || heats.length > 1)
-          : kind === 'heat'
-            ? !!selected
-            : final
+        : kind === 'starts'
+          ? race.started
+          : kind === 'start'
+            ? race.started && (!race.qualification || heats.length > 1)
+            : kind === 'heat'
+              ? !!selected
+              : final
   async function output(format: Output, close: () => void) {
     try {
       wait(true)
       fail('')
-      if (await window.bmx.document(race.id, revision, kind, format, selected?.id)) {
+      if (await window.bmx.document(race.id, revision, kind, format, selected?.id, panelFor(race))) {
         close()
         notify(format === 'print' ? 'Отправлено на печать' : 'Документ сохранён.')
       }
@@ -275,7 +281,7 @@ export function Documents({
             <select
               value={kind}
               onChange={(e) => {
-                set(e.target.value as DocumentKind)
+                set(e.target.value as DocumentKind | 'book' | 'starts')
                 choose('')
                 fail('')
               }}
@@ -287,6 +293,8 @@ export function Documents({
               </option>
               <option value="heat">Протокол заезда</option>
               <option value="final">Итоговый протокол</option>
+              <option value="starts">Все категории · стартовые листы в Excel</option>
+              <option value="book">Все категории · старт и итоги в Excel</option>
             </select>
           </label>
           {kind === 'heat' && (
@@ -300,6 +308,77 @@ export function Documents({
                 ))}
               </select>
             </label>
+          )}
+          {kind === 'book' && (
+            <small>
+              Одна книга для всех завершённых категорий соревнования. На каждую категорию отдельные
+              листы.
+            </small>
+          )}
+          {(kind === 'final' || kind === 'book' || panel) && (
+            <details className="protocolEditor">
+              <summary>Подписи судей · {active ? 'включены' : 'без подписей'}</summary>
+              <p>
+                Выберите доверенную книгу с листом «Итоговый». Проверьте имена и используйте изображения
+                только с согласия судей. Подписи действуют для итогов всех категорий этого соревнования
+                до закрытия приложения.
+              </p>
+              <label>
+                Книга с подписями (.xlsx)
+                <input
+                  type="file"
+                  accept=".xlsx"
+                  disabled={busy}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    e.target.value = ''
+                    wait(true)
+                    fail('')
+                    panels.delete(key)
+                    enable(false)
+                    showPanel(undefined)
+                    try {
+                      showPanel(await readPanel(file))
+                    } catch (e) {
+                      fail((e as Error).message)
+                    } finally {
+                      wait(false)
+                    }
+                  }}
+                />
+              </label>
+              {panel && (
+                <>
+                  {panel.map((s, i) => (
+                    <div className="row" key={i}>
+                      <img
+                        width="112"
+                        height="38"
+                        style={{ objectFit: 'contain', background: 'white' }}
+                        alt=""
+                        src={'data:image/png;base64,' + s.png}
+                      />
+                      <span>
+                        {['Главный судья', 'Главный секретарь', 'Судья на финише'][i]} · {s.name}
+                      </span>
+                    </div>
+                  ))}
+                  <label className="inline">
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={(e) => {
+                        if (e.target.checked) panels.set(key, panel)
+                        else panels.delete(key)
+                        enable(e.target.checked)
+                      }}
+                    />
+                    Подставлять эти имена и подписи в итоговые протоколы
+                  </label>
+                </>
+              )}
+            </details>
           )}
           <details className="protocolEditor">
             <summary>Шапка, судьи и трасса{dirty ? ' · есть изменения' : ''}</summary>
@@ -370,25 +449,27 @@ export function Documents({
           )}
           {error && <p className="warn">{error}</p>}
           <div className="row">
-            {(['xlsx', 'pdf', 'print'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                disabled={!valid || busy || dirty}
-                onClick={() => output(f, close)}
-              >
-                {f === 'print' ? (
-                  <>
-                    <Printer />
-                    Печать
-                  </>
-                ) : f === 'xlsx' ? (
-                  'Excel'
-                ) : (
-                  'PDF'
-                )}
-              </button>
-            ))}
+            {(['xlsx', 'pdf', 'print'] as const)
+              .filter((f) => (kind !== 'book' && kind !== 'starts') || f === 'xlsx')
+              .map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  disabled={!valid || busy || dirty}
+                  onClick={() => output(f, close)}
+                >
+                  {f === 'print' ? (
+                    <>
+                      <Printer />
+                      Печать
+                    </>
+                  ) : f === 'xlsx' ? (
+                    'Excel'
+                  ) : (
+                    'PDF'
+                  )}
+                </button>
+              ))}
           </div>
         </div>
       )}
@@ -659,7 +740,11 @@ export function Tail({ race, heats, save }: Pick<Controls, 'race' | 'heats' | 's
       <Resolution
         list={tail.list}
         canSwap={tail.canSwap}
-        description="Сохраните DNF перед DNS и порядок по исходному рейтингу внутри статуса. Для DSQ и равенства рейтингов укажите решение судьи."
+        description={
+          race.updated
+            ? 'Расположите DNF одного финала по моменту схода. Выше ставьте того, кто проехал дальше.'
+            : 'Сохраните DNF перед DNS и порядок по исходному рейтингу внутри статуса. Для DSQ и равенства рейтингов укажите решение судьи.'
+        }
         badge={(x) => tail.codes.get(x.id)! + ' · ' + (x.rating ?? '—')}
         apply={(order, reason) => save({ type: 'tail', order, reason })}
       />

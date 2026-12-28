@@ -40,7 +40,14 @@ export function demo(): Race {
 }
 export function newRace(): Race {
   const base = blank()
-  return { ...base, version: 2, eventId: base.id, judge: 'Судья', rules: { ...base.rules, early: true } }
+  return {
+    ...base,
+    updated: true,
+    version: 2,
+    eventId: base.id,
+    judge: 'Судья',
+    rules: { ...base.rules, early: true },
+  }
 }
 export function newDemo(): Race {
   const base = newRace()

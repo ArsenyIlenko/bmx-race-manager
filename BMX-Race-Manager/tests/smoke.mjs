@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import Excel from 'exceljs'
+import JSZip from 'jszip'
 mkdirSync('out', { recursive: true })
 const folder = mkdtempSync(resolve('out/smoke-'))
 const packed = process.argv.includes('--packed')
@@ -10,7 +11,7 @@ const start = async () =>
   electron.launch({
     executablePath: resolve(
       packed
-        ? 'release/0.4.1/win-unpacked/BMX Race Manager.exe'
+        ? 'release/0.5.0/win-unpacked/BMX Race Manager.exe'
         : 'node_modules/electron/dist/electron.exe',
     ),
     args: [...(packed ? [] : ['.']), '--user-data-dir=' + folder],
@@ -164,6 +165,11 @@ try {
   await page.keyboard.press('Escape')
   assert.equal(await page.locator('.racer input').count(), 8)
   await page.keyboard.press('Control+Enter')
+  for (let m = 2; m <= 3; m++) {
+    await page.locator('.racer input').first().focus()
+    await page.keyboard.type('21345678')
+    await page.keyboard.press('Control+Enter')
+  }
   await page.getByText('Экспорт в Excel').waitFor()
   await app.evaluate(({ dialog }, folder) => {
     dialog.showSaveDialog = async (_win, opts) => ({
@@ -289,7 +295,7 @@ try {
   await page.keyboard.press('Control+Enter')
   await round.selectOption({ label: 'Мото 2' })
   await page.locator('.queueItem').nth(1).click()
-  assert.equal(await page.locator('.racer').count(), 7)
+  assert.equal(await page.locator('.racer').count(), 8)
   await page.getByTitle('На главную').click()
   await page.setViewportSize({ width: 1366, height: 650 })
   assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [1366, 650])
@@ -401,6 +407,49 @@ try {
   )
   await click('Подтвердить порядок и результат')
   await activePanel.getByText('10 / 10', { exact: true }).waitFor()
+  const source = new Excel.Workbook()
+  const sheet = source.addWorksheet('Итоговый')
+  sheet.getCell('A50').value = 'Главный судья'
+  const stamp = await page.evaluate(() => {
+    const c = document.createElement('canvas')
+    c.width = 420
+    c.height = 76
+    const ctx = c.getContext('2d')
+    ctx.fillStyle = '#1751ab'
+    ctx.font = 'italic 44px Arial'
+    ctx.fillText('ОБРАЗЕЦ', 100, 55)
+    return c.toDataURL()
+  })
+  for (const [letter, role] of [
+    ['A', 'Тестов А. А.'],
+    ['E', 'Примерова Б. Б.'],
+    ['H', 'Образцов В. В.'],
+  ]) {
+    sheet.getCell(letter + '51').value = role
+    sheet.addImage(source.addImage({ base64: stamp, extension: 'png' }), letter + '52:' + letter + '53')
+  }
+  await click('Протоколы')
+  await page.locator('dialog[open] select').first().selectOption('final')
+  await page.getByText('Подписи судей · без подписей').click()
+  const archive = await JSZip.loadAsync(await source.xlsx.writeBuffer())
+  const path = 'xl/drawings/drawing1.xml'
+  archive.file(
+    path,
+    (await archive.file(path).async('string')).replaceAll(
+      '<a:stretch>',
+      '<a:srcRect l="10000" t="0" r="10000" b="0"/><a:stretch>',
+    ),
+  )
+  await page
+    .locator('dialog[open] input[type=file]')
+    .setInputFiles({ ...file, buffer: await archive.generateAsync({ type: 'nodebuffer' }) })
+  await page.getByLabel('Подставлять эти имена').check()
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('dialog[open] img').length === 3 &&
+      [...document.querySelectorAll('dialog[open] img')].every((x) => x.naturalWidth === 336),
+  )
+  await page.keyboard.press('Escape')
   await protocol('final')
   await click('Экспорт в Excel')
   await page.getByText('Протокол сохранён.').waitFor()
@@ -420,11 +469,29 @@ try {
     await field.press('Enter')
   }
   await click('Уточнить порядок')
-  await page.locator('dialog[open]').getByText('Выше').nth(1).click()
+  await page.locator('dialog[open]').getByText('Выше', { exact: true }).nth(1).click()
   await click('Подтвердить порядок и результат')
   await activePanel.getByText('10 / 10', { exact: true }).waitFor()
   assert.equal(await activePanel.locator('tbody tr:first-child td').nth(1).innerText(), '201')
   await protocol('final', 'Time')
+  await click('Протоколы')
+  await page.locator('dialog[open] select').first().selectOption('starts')
+  await click('Excel')
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+  const startBook = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
+  assert.equal(startBook.worksheets.length, 3)
+  await click('Протоколы')
+  await page.locator('dialog[open] select').first().selectOption('book')
+  await click('Excel')
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+  copyFileSync(folder + '/test.xlsx', 'out/book.xlsx')
+  const combined = await new Excel.Workbook().xlsx.readFile('out/book.xlsx')
+  assert.equal(combined.worksheets.length, 7)
+  for (const num of [1, 2])
+    assert.equal(
+      combined.getWorksheet(num + ' Итог').getImages().length,
+      combined.getWorksheet(num + ' Старт').getImages().length + 3,
+    )
   await page.getByTitle('На главную').click()
   await click('Архив')
   await page.getByTitle('Удалить гонку · Отдельное хроно').click()

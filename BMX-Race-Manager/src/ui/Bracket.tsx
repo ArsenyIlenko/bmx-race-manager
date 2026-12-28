@@ -175,11 +175,12 @@ export function Results({
 }: Controls & { revision: number }) {
   const rows = standings(race)
   const ready = rows.length === race.size
-  const classic = race.format === 'classic'
+  const classic =
+    race.format === 'classic' || (race.updated && race.format === 'BMX Race 64' && race.size <= 8)
   const rounds = [...new Set(heats.map(round))]
   async function download() {
     try {
-      if (await window.bmx.exportExcel(race.id, revision)) notify('Протокол сохранён.')
+      if (await window.bmx.exportExcel(race.id, revision, panelFor(race))) notify('Протокол сохранён.')
     } catch (e) {
       notify('Не удалось записать Excel. ' + (e as Error).message, true)
     }
@@ -230,7 +231,7 @@ export function Results({
                 <td>{rider.name}</td>
                 {classic && (
                   <td>
-                    {heats.find((h) => h.moto === 3 && h.places[rider.id])?.points?.[rider.id] ?? '—'}
+                    {heats.find((h) => h.moto === 3 && h.points?.[rider.id])?.points?.[rider.id] ?? '—'}
                   </td>
                 )}
                 {rounds.map((s) => {
@@ -258,3 +259,5 @@ export function Results({
     </>
   )
 }
+
+import { panelFor } from '../io/signatures'

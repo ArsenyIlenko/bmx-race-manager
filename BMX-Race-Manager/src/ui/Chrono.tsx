@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { canCorrect } from '../core/engine'
 import { formatTime, parseTime } from '../core/chrono'
 import type { Exit } from '../core/model'
 import { Resolution } from './Tools'
@@ -13,8 +14,7 @@ export function Chrono({ race, heat: h, heats, save, select, go }: Controls) {
   const invalidDraft = Object.values(draft).some((value) => value.trim() && !parseTime(value))
   const title = race.qualification ? 'Хроно-квалификация' : 'Хроно-гонка'
   const finish = (order: string[], reason = '') => {
-    if (!confirm('Подтвердить время и порядок? После подтверждения изменить результаты нельзя.'))
-      return false
+    if (!confirm('Подтвердить время и порядок?')) return false
     if (!save({ type: 'finishChrono', order, reason })) return false
     if (race.qualification && ranking.length) select('М1.1')
     else go('Итоги')
@@ -47,6 +47,16 @@ export function Chrono({ race, heat: h, heats, save, select, go }: Controls) {
         </h1>
         <div className="spacer" />
         {invalidDraft && <span className="warn">Исправьте время в отмеченных строках</span>}
+        {canCorrect(race, h, heats) && (
+          <button
+            onClick={() => {
+              if (confirm('Открыть время для исправления?'))
+                save({ type: 'reopen', heat: h.id, approved: true })
+            }}
+          >
+            Исправить
+          </button>
+        )}
         {h.confirmed ? (
           <button className="primary" onClick={() => (next ? select(next.id) : go('Итоги'))}>
             {next ? 'К заездам' : 'Итоги'}
@@ -55,7 +65,7 @@ export function Chrono({ race, heat: h, heats, save, select, go }: Controls) {
           <Resolution
             key={JSON.stringify(times)}
             list={ranking}
-            description="При одинаковом времени определите порядок. Для подтверждения нажмите кнопку внизу."
+            description="При равном времени выше стартовавший раньше. Судья может изменить порядок при полном совпадении времени."
             canSwap={(a, b) => times[a.id] === times[b.id]}
             badge={(x) => formatTime(times[x.id])}
             apply={finish}

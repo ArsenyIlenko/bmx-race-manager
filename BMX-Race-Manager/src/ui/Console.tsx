@@ -14,7 +14,7 @@ import {
   Pencil,
   Undo2,
 } from 'lucide-react'
-import { grid, dependents, status } from '../core/engine'
+import { canCorrect, grid, dependents, status } from '../core/engine'
 import type { Rider, Heat } from '../core/model'
 import { round, classicLanes } from '../core/rules'
 import { finished, complete as validFinish, finishers, slots } from '../core/moto'
@@ -323,7 +323,11 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                                   x.bib +
                                   ' · ' +
                                   value +
-                                  '. После подтверждения спортсмен завершит гонку. Продолжить?'
+                                  (race.updated && h.moto && value !== 'DSQ'
+                                    ? '. Штраф за мото — ' +
+                                      (h.riders.length + 2) +
+                                      ' очков. Продолжить?'
+                                    : '. После подтверждения спортсмен завершит заезд. Продолжить?')
                               : 'Снять статус?',
                           )
                         )
@@ -337,9 +341,11 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                                 ? 'Сход или травма'
                                 : value === 'DNS'
                                   ? 'Невыход на старт'
-                                  : value === 'DSQ'
-                                    ? 'Дисквалификация'
-                                    : 'Исправление до подтверждения',
+                                  : value === 'REL'
+                                    ? 'Понижение места'
+                                    : value === 'DSQ'
+                                      ? 'Дисквалификация'
+                                      : 'Исправление до подтверждения',
                           })
                       }}
                     >
@@ -347,6 +353,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
                       <option>DNS</option>
                       <option>DNF</option>
                       <option>DSQ</option>
+                      {race.updated && h.stage === 3 && <option>REL</option>}
                     </select>
                   )}
                   {mode === 0 && writable && !h.exits?.[x.id] ? (
@@ -411,7 +418,7 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
           <div className="spacer" />
           {h.confirmed ? (
             <>
-              {!race.version && (
+              {(!race.version || canCorrect(race, h, heats)) && (
                 <button onClick={fix}>
                   <Pencil />
                   Исправить
@@ -429,7 +436,13 @@ export function Console({ race, heat: h, heats, save, select, go, notify, undo }
           ) : writable ? (
             <button
               className="primary"
-              title={race.version ? 'После подтверждения результат закрывается для правок.' : ''}
+              title={
+                race.updated
+                  ? 'Правки доступны до начала следующего этапа.'
+                  : race.version
+                    ? 'После подтверждения результат закрывается для правок.'
+                    : ''
+              }
               disabled={!complete}
               onClick={() => confirmResult()}
             >

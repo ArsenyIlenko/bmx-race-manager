@@ -1,4 +1,5 @@
-import { documentData, documentExcel, documentHtml } from './documents'
+import { sign, signedRace } from './forms'
+import { eventBook, documentData, documentExcel, documentHtml } from './documents'
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -108,11 +109,31 @@ else
           name: copy.race.name.slice(0, 136) + ' (копия)',
         })
       })
-      ipcMain.handle('document', async (e, id, revision, kind, format, heat) => {
+      ipcMain.handle('document', async (e, id, revision, kind, format, heat, panel) => {
         trusted(e)
         const s = store.load(id)
         check(s.revision === revision, 'Откройте актуальную версию.')
-        const doc = documentData(s.race, kind, heat)
+        if (kind === 'book' || kind === 'starts') {
+          const races = s.race.eventId
+            ? store
+                .list()
+                .filter((x) => x.eventId === s.race.eventId)
+                .sort((a, b) => a.created - b.created)
+                .map((x) => store.load(x.id).race)
+            : [s.race]
+          return save(
+            'xlsx',
+            Buffer.from(
+              await eventBook(
+                races,
+                kind === 'book' ? panel : undefined,
+                kind === 'starts',
+              ).xlsx.writeBuffer(),
+            ),
+          )
+        }
+        const doc = documentData(kind === 'final' ? signedRace(s.race, panel) : s.race, kind, heat)
+        if (kind === 'final') sign(doc.form!, panel)
         if (format === 'xlsx')
           return save('xlsx', Buffer.from(await documentExcel(doc).xlsx.writeBuffer()))
         check(format === 'pdf' || format === 'print', 'Выберите формат.')
@@ -149,11 +170,14 @@ else
           preview.destroy()
         }
       })
-      ipcMain.handle('excel', async (e, id, revision) => {
+      ipcMain.handle('excel', async (e, id, revision, panel) => {
         trusted(e)
         const snapshot = store.load(id)
         check(snapshot.revision === revision, 'Откройте актуальную версию.')
-        return save('xlsx', Buffer.from(await workbook(snapshot.race).xlsx.writeBuffer()))
+        return save(
+          'xlsx',
+          Buffer.from(await workbook(signedRace(snapshot.race, panel), panel).xlsx.writeBuffer()),
+        )
       })
       app.on('second-instance', () => {
         if (win.isMinimized()) win.restore()
