@@ -45,3 +45,6 @@ __pycache__/
 .venv/
 Thumbs.db
 .DS_Store
+
+# Optional local protocol emblems and organization header
+/BMX-Race-Manager/public/protocol/

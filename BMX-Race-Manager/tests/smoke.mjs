@@ -1,6 +1,6 @@
 import { _electron as electron } from 'playwright-core'
 import { resolve } from 'node:path'
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import Excel from 'exceljs'
 mkdirSync('out', { recursive: true })
@@ -10,7 +10,7 @@ const start = async () =>
   electron.launch({
     executablePath: resolve(
       packed
-        ? 'release/0.4.0/win-unpacked/BMX Race Manager.exe'
+        ? 'release/0.4.1/win-unpacked/BMX Race Manager.exe'
         : 'node_modules/electron/dist/electron.exe',
     ),
     args: [...(packed ? [] : ['.']), '--user-data-dir=' + folder],
@@ -174,7 +174,7 @@ try {
   await click('Экспорт в Excel')
   await page.getByText('Протокол сохранён.').waitFor()
   const report = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
-  assert.equal(report.worksheets[0].getCell('B5').value, '15А')
+  assert.equal(report.worksheets.at(-1).getCell('B5').value, '15А')
   await click('Журнал')
   await page.getByText(/было 1 · Сверка с судьёй/).waitFor()
   await click('Копия')
@@ -184,20 +184,28 @@ try {
   await page.getByText('Тест (копия)', { exact: true }).waitFor()
   await page.getByTitle('На главную').click()
   await click('Запустить демо')
-  async function pdf(kind) {
-    await click('Протоколы')
-    await page.locator('dialog[open] select').first().selectOption(kind)
-    await click('PDF')
-    await page.getByText('Документ сохранён.').waitFor()
-    assert.equal(
-      readFileSync(folder + '/test.pdf')
-        .subarray(0, 5)
-        .toString(),
-      '%PDF-',
-    )
-    await import('node:fs').then((fs) => fs.copyFileSync(folder + '/test.pdf', 'out/' + kind + '.pdf'))
+  async function protocol(kind, suffix = '') {
+    for (const [button, ext] of [
+      ['PDF', 'pdf'],
+      ['Excel', 'xlsx'],
+    ]) {
+      await click('Протоколы')
+      await page.locator('dialog[open] select').first().selectOption(kind)
+      await click(button)
+      await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+      await page.getByText('Документ сохранён.').waitFor()
+      const path = folder + '/test.' + ext
+      if (ext === 'pdf') assert.equal(readFileSync(path).subarray(0, 5).toString(), '%PDF-')
+      else {
+        const wb = await new Excel.Workbook().xlsx.readFile(path)
+        assert.equal(wb.worksheets[0].pageSetup.orientation, 'portrait')
+        assert.equal(wb.worksheets.at(-1).name, 'Данные')
+        if (!suffix) assert.equal(wb.worksheets[0].getCell('A7').value, 'УЧЕБНЫЙ ЭТАП')
+      }
+      copyFileSync(path, 'out/' + kind + suffix + '.' + ext)
+    }
   }
-  await pdf('start')
+  await protocol('start', '64')
   for (let i = 0; i < 48; i++) {
     await page.locator('.racer input').first().focus()
     await page.keyboard.type(i % 2 ? '87654321' : '12345678')
@@ -205,11 +213,11 @@ try {
   }
   await page.getByText('64 / 64', { exact: true }).waitFor()
   await shot('results')
-  await pdf('final')
+  await protocol('final', '64')
   await click('Экспорт в Excel')
   await page.getByText('Протокол сохранён.').waitFor()
   const full = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
-  assert.equal(full.worksheets[0].rowCount, 68)
+  assert.equal(full.worksheets.at(-1).rowCount, 68)
   await click('Сетка')
   await page.getByPlaceholder('Путь по ФИО или номеру').fill('007')
   assert.equal(await page.locator('.route').count(), 6)
@@ -287,10 +295,10 @@ try {
   assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight]), [1366, 650])
   await click('Новое соревнование')
   for (const [label, value] of [
-    ['Название', 'Кубок тест'],
-    ['Организатор', 'Тест'],
-    ['Категория', 'Старшие'],
-    ['Место проведения', 'Трек'],
+    ['Название', 'Открытые соревнования'],
+    ['Организатор', 'Спортивная школа «Пример»'],
+    ['Категория', 'Юноши 13–14 лет'],
+    ['Место проведения', 'Учебный велодром'],
     ['Количество участников', '10'],
   ])
     await page.getByLabel(label, { exact: true }).fill(value)
@@ -308,8 +316,26 @@ try {
   roster
     .addWorksheet('Участники')
     .addRows([
-      ['ФИО', 'номер', 'место'],
-      ...Array.from({ length: 10 }, (_, i) => ['Спортсмен ' + i, String(200 + i), i + 1]),
+      [
+        'ФИО',
+        'номер',
+        'место',
+        'Дата рождения',
+        'Субъект, город',
+        'Спортивная организация',
+        'Разряд',
+        'Код UCI',
+      ],
+      ...Array.from({ length: 10 }, (_, i) => [
+        i === 0 ? 'Тестовый-Длиннофамильный Артём Сергеевич' : 'Гонщик Пример ' + (i + 1),
+        String(200 + i),
+        i + 1,
+        '10.03.2013',
+        'Учебный город',
+        'Спортивная школа «Пример»',
+        'II юн.',
+        '0',
+      ]),
     ])
   const file = {
     name: 'test.xlsx',
@@ -319,7 +345,21 @@ try {
   await activePanel.locator('input[type=file]').setInputFiles(file)
   await click('Добавить участников (10)')
   await click('Начать хроно')
-  await pdf('chrono')
+  await click('Протоколы')
+  await page.locator('.protocolEditor summary').click()
+  for (const [label, value] of [
+    ['Подзаголовок соревнования', 'УЧЕБНЫЙ ЭТАП'],
+    ['Главный судья', 'Тестов А. А.'],
+    ['Главный секретарь', 'Примерова Б. Б.'],
+    ['Судья на финише', 'Образцов В. В.'],
+    ['Название трассы / рег. номер', 'Учебная трасса'],
+    ['Длина круга / кругов', '350 м'],
+  ])
+    await page.locator('dialog[open]').getByLabel(label, { exact: true }).fill(value)
+  await shot('heading')
+  await click('Сохранить реквизиты')
+  await page.keyboard.press('Escape')
+  await protocol('chrono')
   for (let i = 0; i < 10; i++) {
     const field = activePanel.getByLabel('Время № ' + (200 + i))
     await field.fill(String(49 - i) + ',512')
@@ -328,7 +368,7 @@ try {
   await shot('chrono')
   await click('Подтвердить и сформировать сетку')
   assert.equal(await activePanel.locator('.number').first().innerText(), '209')
-  await pdf('start')
+  await protocol('start')
   await page.getByText('Документ сохранён.').waitFor({ state: 'hidden' })
   await shot('classic')
   assert.ok(
@@ -361,11 +401,11 @@ try {
   )
   await click('Подтвердить порядок и результат')
   await activePanel.getByText('10 / 10', { exact: true }).waitFor()
-  await pdf('final')
+  await protocol('final')
   await click('Экспорт в Excel')
   await page.getByText('Протокол сохранён.').waitFor()
   const classic = await new Excel.Workbook().xlsx.readFile(folder + '/test.xlsx')
-  assert.equal(classic.worksheets[0].rowCount, 12)
+  assert.equal(classic.worksheets.at(-1).rowCount, 12)
   await click('Категория')
   await page.getByLabel('Название категории').fill('Отдельное хроно')
   await page.getByLabel('Тип гонки').selectOption('chrono')
@@ -384,11 +424,12 @@ try {
   await click('Подтвердить порядок и результат')
   await activePanel.getByText('10 / 10', { exact: true }).waitFor()
   assert.equal(await activePanel.locator('tbody tr:first-child td').nth(1).innerText(), '201')
+  await protocol('final', 'Time')
   await page.getByTitle('На главную').click()
   await click('Архив')
   await page.getByTitle('Удалить гонку · Отдельное хроно').click()
   await page.getByText('Гонка удалена · Отдельное хроно').waitFor()
-  await page.locator('button.event').filter({ hasText: 'Старшие' }).click()
+  await page.locator('button.event').filter({ hasText: 'Юноши 13–14 лет' }).click()
   await activePanel.getByText('10 / 10', { exact: true }).waitFor()
   assert.equal(await categories.count(), 1)
   assert.deepEqual(errors, [])

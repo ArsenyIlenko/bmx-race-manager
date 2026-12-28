@@ -289,6 +289,7 @@ function App() {
             <b className="warn">Предварительно · {r.size}</b>
           )}
           <Documents
+            save={save}
             key={r.id}
             race={r}
             heats={heats}

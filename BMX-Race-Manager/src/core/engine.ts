@@ -1,5 +1,14 @@
 import { motoGrid, dropped } from './moto'
-import { formats, check, unique, validateRiders, type Heat, type Race, type Rider } from './model'
+import {
+  formats,
+  headingFields,
+  check,
+  unique,
+  validateRiders,
+  type Heat,
+  type Race,
+  type Rider,
+} from './model'
 import { advances, codes, split, startCount } from './rules'
 
 export function seed(riders: Rider[]) {
@@ -52,6 +61,18 @@ function validate(r: Race) {
       r.rules.pairs.flat().sort().join('') === '12345678',
     'Каждый стартовый заезд должен входить ровно в одну пару.',
   )
+  if (r.heading !== undefined)
+    check(
+      r.heading &&
+        typeof r.heading === 'object' &&
+        !Array.isArray(r.heading) &&
+        Object.entries(r.heading).every(([key, v]) =>
+          key === 'logos'
+            ? typeof v === 'boolean'
+            : Object.hasOwn(headingFields, key) && typeof v === 'string' && v.length <= 150,
+        ),
+      'Проверьте реквизиты протокола.',
+    )
   validateRiders(r.riders, r.size)
   check(!r.started || r.size === r.riders.length, 'Сначала заполните весь стартовый список.')
 }

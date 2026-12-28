@@ -27,7 +27,23 @@ export interface Result {
   places: Record<string, number>
   confirmed: boolean
 }
+export const headingFields = {
+  federation: 'Федерация',
+  agency: 'Департамент',
+  association: 'Региональная организация',
+  subtitle: 'Подзаголовок соревнования',
+  delegate: 'Технический делегат ФВСР',
+  chief: 'Главный судья',
+  secretary: 'Главный секретарь',
+  finish: 'Судья на финише',
+  track: 'Название трассы / рег. номер',
+  drop: 'Максимальный перепад (HD)',
+  climb: 'Сумма перепадов (ТС)',
+  distance: 'Длина круга / кругов',
+}
+export type Heading = Partial<Record<keyof typeof headingFields, string>> & { logos?: boolean }
 export interface Race {
+  heading?: Heading
   version?: 2
   eventId?: string
   judge?: string

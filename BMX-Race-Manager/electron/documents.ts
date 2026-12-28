@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs'
+import { makeForm, formHtml, printSheets, type Form } from './forms'
 import type { DocumentKind } from '../src/bridge'
 import { formatTime } from '../src/core/chrono'
 import { classicLanes } from '../src/core/rules'
@@ -16,8 +17,20 @@ const titles = {
   final: 'Итоговый протокол',
 }
 type Row = (string | number)[]
-type Doc = { title: string; meta: string; headers: string[]; rows: Row[]; kind: DocumentKind }
+type Doc = {
+  form?: Form
+  title: string
+  meta: string
+  headers: string[]
+  rows: Row[]
+  kind: DocumentKind
+}
 export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
+  const doc = documentRows(r, kind, id)
+  if (kind === 'start' || kind === 'chrono' || kind === 'final') doc.form = makeForm(r, kind, doc.rows)
+  return doc
+}
+function documentRows(r: Race, kind: DocumentKind, id?: string): Doc {
   check(Object.hasOwn(titles, kind), 'Неизвестный документ.')
   const heats = grid(r)
   const meta = [
@@ -230,7 +243,8 @@ export function documentData(r: Race, kind: DocumentKind, id?: string): Doc {
 }
 export function documentExcel(d: Doc) {
   const book = new ExcelJS.Workbook()
-  const sh = book.addWorksheet(titles[d.kind], {
+  if (d.form) printSheets(book, d.form)
+  const sh = book.addWorksheet(d.form ? 'Данные' : titles[d.kind], {
     views: [{ state: 'frozen', ySplit: 2 }],
     pageSetup: {
       paperSize: 9,
@@ -287,15 +301,8 @@ export function documentExcel(d: Doc) {
 const escapeText = (s: string | number) =>
   String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 export function documentHtml(d: Doc) {
-  const groups: Row[][] = []
-  for (const row of d.rows) {
-    if (
-      !groups.length ||
-      (d.kind === 'start' ? groups.at(-1)![0][0] !== row[0] : groups.at(-1)!.length === 1)
-    )
-      groups.push([])
-    groups.at(-1)!.push(row)
-  }
+  if (d.form) return formHtml(d.form)
+  const groups = d.rows.map((row) => [row])
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
  <style>@page{size:A4 ${d.headers.length > 8 ? 'landscape' : 'portrait'};margin:10mm}body{font:${d.headers.length > 8 ? '8' : '10'}pt Arial;color:#142033;margin:0}table{width:100%;border-collapse:collapse}th,td{border:1px solid #8794a2;padding:5px;text-align:center;overflow-wrap:anywhere}tbody,tr{break-inside:avoid}td:nth-child(2){text-align:left;width:${d.headers.length > 8 ? '19' : '30'}%}td:nth-child(8){${d.headers.length > 8 ? 'width:16%' : ''}}td:nth-child(3){font-weight:bold;font-size:11pt}th{background:#e5eaf1}thead tr:first-child th{border:0;background:white;text-align:left;padding:0 0 12px;font-weight:400}h1{font-size:17pt;margin:0 0 6px}tbody:nth-child(odd){background:#f2f5f8}</style></head>
  <body><table><thead><tr><th colspan="${d.headers.length}"><h1>${escapeText(d.title)}</h1>${escapeText(d.meta)}</th></tr><tr>${d.headers.map((s) => '<th>' + escapeText(s) + '</th>').join('')}</tr></thead>

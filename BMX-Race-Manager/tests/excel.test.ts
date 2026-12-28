@@ -43,7 +43,8 @@ it('Полный финал, повторное чтение Excel и защит
   const bytes = await workbook(r).xlsx.writeBuffer()
   const b = new Excel.Workbook()
   await b.xlsx.load(bytes)
-  const sh = b.worksheets[0]
+  expect(b.worksheets[0].getCell('A8').value).toBe('ИТОГОВЫЙ ПРОТОКОЛ')
+  const sh = b.worksheets.at(-1)!
   expect(sh.getCell('B12').value).toBe('007')
   expect(sh.getCell('A12').value).toBe(8)
   expect(sh.getCell('G5').value).toBe('Ф1 · 1')

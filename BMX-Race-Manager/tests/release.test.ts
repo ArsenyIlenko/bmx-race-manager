@@ -97,13 +97,15 @@ it('Документы, защита от разметки и совместим
   const start = documentData(r, 'start')
   expect(start.rows).toHaveLength(64)
   expect(start.headers[7]).toBe('Место')
-  expect(documentHtml(start)).toContain('&lt;b&gt;Тест')
+  expect(documentHtml(start)).toContain('&lt;B&gt;ТЕСТ')
   expect(documentData(r, 'heat', 'М1.1').rows).toHaveLength(8)
   expect(() => documentData(r, 'heat', 'Ч1')).toThrow()
   expect(() => documentData(r, 'final')).toThrow()
   const b = new Excel.Workbook()
   await b.xlsx.load(await documentExcel(start).xlsx.writeBuffer())
-  expect(b.worksheets[0].getCell('C3').value).toBe('007')
+  expect(b.worksheets[0].pageSetup.orientation).toBe('portrait')
+  expect(b.worksheets[0].getCell('A5').value).toBe('<B>ТЕСТ</B>')
+  expect(b.getWorksheet('Данные')!.getCell('C3').value).toBe('007')
 })
 it('В стартовом протоколе и карточке заезда учитываются свободные позиции', () => {
   const r = newDemo()
@@ -138,7 +140,7 @@ it('Время до тысячной, отдельный этап, контро�
   expect(documentData(r, 'start').rows).toHaveLength(3)
   expect(documentData(r, 'heat', 'Х').rows[2]).toContain('0:40,002')
   expect(documentHtml(documentData(r, 'final'))).toContain('0:40,002')
-  expect(workbook(r).worksheets[0].getCell('I3').value).toBe('0:40,002')
+  expect(workbook(r).getWorksheet('Данные')!.getCell('I3').value).toBe('0:40,002')
 })
 it('Стартовые протоколы квалификации и Классика с дорожками и данными гонщиков', () => {
   const base = newDemo()
@@ -207,4 +209,89 @@ it('Отдельные блоки списка в книге, пробел в н
   const data = preview(sheets[0], guess(sheets[0].rows), [], 1)
   expect(data.errors).toEqual([])
   expect(data.riders[0]).toMatchObject({ bib: '012а', birth: '01.12.2010', club: 'Клуб' })
+})
+
+it('Печать восьми групп без разрыва заездов, с раскладкой и текстовыми номерами', async () => {
+  const race = newDemo()
+  race.format = 'classic'
+  race.qualification = false
+  race.heading = { logos: false }
+  Object.assign(race.riders[0], { uci: '00012', rank: 'б/р', birth: '01.01.2015', club: 'Клуб <А>' })
+  const d = documentData(race, 'start')
+  const book = new Excel.Workbook()
+  await book.xlsx.load(await documentExcel(d).xlsx.writeBuffer())
+  const pages = book.worksheets.slice(0, -1)
+  expect(pages).toHaveLength(2)
+  const bibs = []
+  for (const sheet of pages) {
+    expect(sheet.getImages()).toHaveLength(0)
+    expect(sheet.pageSetup.paperSize).toBe(9)
+    expect(sheet.pageSetup.fitToWidth).toBe(1)
+    expect(sheet.pageSetup.scale).toBe(38)
+    for (let block = 0; block < 4; block++) {
+      const row = 17 + block * 11
+      expect(sheet.getCell(row, 1).text).toContain('№ заезда')
+      expect(sheet.getCell(row + 1, 8).text).toBe('СТАРТОВАЯ ПОЗИЦИЯ')
+      expect(sheet.getCell(row + 2, 11).value).toBe(1)
+      for (let j = 0; j < 8; j++) bibs.push(sheet.getCell(row + 3 + j, 2).text)
+    }
+  }
+  expect(bibs.sort()).toEqual(race.riders.map((r) => r.bib).sort())
+  expect(pages[0].getCell('C20').value).toBe('00012')
+  expect(pages[0].getCell('G20').value).toBe('Клуб <А>')
+  expect([8, 9, 10].map((i) => pages[0].getCell(20, i).value)).toEqual([8, 2, 3])
+  expect(documentHtml(d)).toContain('Клуб &lt;А&gt;')
+})
+it('Шапка сохраняется в категории отдельно от заездов и необязательна для старых гонок', () => {
+  const db = new Store(':memory:')
+  try {
+    const s = db.create(newDemo())
+    const heading = {
+      logos: false,
+      chief: 'Судья <1>',
+      track: 'Трек & школа',
+      agency: 'Ведомство',
+      finish: 'Финиш',
+    }
+    const saved = db.change(s.race.id, s.revision, { type: 'heading', heading })
+    expect(db.load(s.race.id).race.heading).toEqual(heading)
+    expect(saved.race.results).toEqual(s.race.results)
+    const html = documentHtml(documentData(saved.race, 'start'))
+    expect(html).toContain('Судья &lt;1&gt;')
+    expect(html).toContain('Трек &amp; школа')
+    expect(html).not.toContain('<img')
+    expect(() =>
+      db.change(s.race.id, saved.revision, { type: 'heading', heading: { chief: 'а'.repeat(151) } }),
+    ).toThrow()
+    expect(documentData(demo(), 'start').form?.pages.length).toBeGreaterThan(0)
+  } finally {
+    db.close()
+  }
+})
+it('Итоги хроно на нескольких листах сохраняют время, статус, место и подписи', () => {
+  let r = newDemo()
+  r.format = 'chrono'
+  r.heading = { logos: false, chief: 'Судья А', finish: 'Судья Б', secretary: 'Секретарь В' }
+  for (const [i, x] of r.riders.entries())
+    r = change(
+      r,
+      i === 63
+        ? { type: 'time', rider: x.id, ms: null, status: 'DNS' }
+        : { type: 'time', rider: x.id, ms: 41001 + i },
+    )[0]
+  r = change(r, { type: 'finishChrono', order: r.riders.slice(0, 63).map((x) => x.id) })[0]
+  const data = documentData(r, 'final')
+  const pages = data.form!.pages
+  expect(pages.length).toBeGreaterThan(1)
+  for (const page of pages)
+    expect(page.some((l) => l.cells[0].value === 'ИТОГОВЫЙ ПРОТОКОЛ')).toBe(true)
+  expect(pages[0].some((l) => l.cells.at(-1)?.value === '0:41,001')).toBe(true)
+  expect(pages.at(-1)!.some((l) => l.cells[0].value === '64\nDNS')).toBe(true)
+  expect(
+    pages
+      .at(-1)!
+      .at(-2)!
+      .cells.map((c) => c.value),
+  ).toEqual(['Судья А', 'Секретарь В', 'Судья Б'])
+  expect(data.rows).toHaveLength(64)
 })

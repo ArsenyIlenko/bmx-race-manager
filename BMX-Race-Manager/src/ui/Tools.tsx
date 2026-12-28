@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, type ReactNode } from 'react'
 import { FileText, Users, Plus, Printer, X, ArrowRightLeft } from 'lucide-react'
 import type { DocumentKind, Output } from '../bridge'
 import type { Race, Rider, Heat } from '../core/model'
-import { formats } from '../core/model'
+import { formats, headingFields, type Heading } from '../core/model'
 import { newRace } from '../core/demo'
 import { lineups, dropped, finished } from '../core/moto'
 import { standings } from '../core/report'
@@ -175,6 +175,7 @@ export function Categories({
                 ...choice,
                 eventId: r.eventId,
                 judge: r.judge,
+                heading: r.heading,
                 date: r.date,
                 name: r.name,
                 venue: r.venue,
@@ -208,18 +209,23 @@ export function Categories({
   )
 }
 export function Documents({
+  save,
   race,
   heats,
   heat,
   revision,
   notify,
 }: {
+  save: Controls['save']
   race: Race
   heats: Heat[]
   heat?: Heat
   revision: number
   notify: Controls['notify']
 }) {
+  const [heading, edit] = useState<Heading>(race.heading ?? {})
+  useEffect(() => edit(race.heading ?? {}), [race.heading])
+  const dirty = JSON.stringify(heading) !== JSON.stringify(race.heading ?? {})
   const [kind, set] = useState<DocumentKind>('list')
   const [id, choose] = useState('')
   const [busy, wait] = useState(false)
@@ -295,6 +301,64 @@ export function Documents({
               </select>
             </label>
           )}
+          <details className="protocolEditor">
+            <summary>Шапка, судьи и трасса{dirty ? ' · есть изменения' : ''}</summary>
+            <p>
+              Поля действуют для этой категории. Название, организатор, место и дата берутся из
+              соревнования.
+            </p>
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={heading.logos !== false}
+                onChange={(e) => edit({ ...heading, logos: e.target.checked })}
+              />
+              Эмблемы и организации из локального образца
+            </label>
+            <div className="formgrid">
+              {Object.entries(headingFields).map(([field, label]) => {
+                const key = field as keyof typeof headingFields
+                return (
+                  <label key={field}>
+                    {label}
+                    <input
+                      maxLength={150}
+                      value={heading[key] ?? ''}
+                      placeholder={
+                        key === 'chief'
+                          ? race.judge
+                          : heading.logos !== false &&
+                              ['federation', 'agency', 'association'].includes(field)
+                            ? 'Из образца'
+                            : 'Не заполнено'
+                      }
+                      onChange={(e) => edit({ ...heading, [key]: e.target.value })}
+                    />
+                  </label>
+                )
+              })}
+            </div>
+            <div className="row">
+              <button disabled={!dirty || busy} onClick={() => edit(race.heading ?? {})}>
+                Отменить правки
+              </button>
+              <button
+                disabled={!dirty || busy}
+                className="primary"
+                onClick={(e) => {
+                  if (save({ type: 'heading', heading })) {
+                    fail('')
+                    e.currentTarget.closest('details')!.open = false
+                  } else fail('Не удалось сохранить реквизиты. Проверьте поля и повторите.')
+                }}
+              >
+                Сохранить реквизиты
+              </button>
+            </div>
+          </details>
+          {dirty && (
+            <small className="warn">Перед выгрузкой сохраните или отмените правки шапки.</small>
+          )}
           {!valid && (
             <p>
               {kind === 'final'
@@ -307,7 +371,12 @@ export function Documents({
           {error && <p className="warn">{error}</p>}
           <div className="row">
             {(['xlsx', 'pdf', 'print'] as const).map((f) => (
-              <button key={f} type="button" disabled={!valid || busy} onClick={() => output(f, close)}>
+              <button
+                key={f}
+                type="button"
+                disabled={!valid || busy || dirty}
+                onClick={() => output(f, close)}
+              >
                 {f === 'print' ? (
                   <>
                     <Printer />

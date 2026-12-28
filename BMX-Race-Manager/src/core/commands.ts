@@ -7,6 +7,7 @@ export type Action =
   | { type: 'list'; riders: Rider[] }
   | { type: 'size'; size: number }
   | { type: 'start' }
+  | { type: 'heading'; heading: NonNullable<Race['heading']> }
   | { type: 'time'; rider: string; ms: number | null; status?: Exit }
   | { type: 'finishChrono'; order: string[]; reason?: string }
   | {
@@ -30,6 +31,8 @@ export type Action =
   | { type: 'reopen'; heat: string; approved: boolean }
 export function change(r: Race, a: Action): [Race, string] {
   switch (a.type) {
+    case 'heading':
+      return [{ ...r, heading: a.heading }, 'Оформление протоколов']
     case 'time': {
       const h = grid(r)[0]
       const x = h?.riders.find((x) => x.id === a.rider)
